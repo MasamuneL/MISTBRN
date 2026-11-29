@@ -821,7 +821,12 @@ p8_scenario() {
       expect_log 1 'MISTBRN event=book_key key=Next repeat=false focus=node\.64 '
       expect_log 1 'MISTBRN event=book_key key=Activate repeat=false focus=node\.64 '
       expect_log 1 'MISTBRN event=purchase node=zinc_range rank=1 result=ok'
-      k_expect_count "64 was the only node bought by keyboard" 'MISTBRN event=notebook result=request:Purchase' 1 1
+      # Nothing asked for until Enter (the drags start on 64 and must not buy it); then 64 alone.
+      if awk '/book_key key=Activate repeat=false focus=node\.64 / { enter = 1 }
+          /notebook result=request:Purchase/ { if (!enter) bad = 1; if (/code: 64, rank: 1/) asked++; else bad = 1 }
+          /event=purchase node=zinc_range rank=1 result=ok/ { if (asked) bought++; else bad = 1 }
+          END { exit !(asked == 1 && bought == 1 && !bad) }' "$(log 1)"; then k_ok "Enter alone bought 64, once"
+      else k_fail "64 was not bought once, by Enter alone"; fi
       expect 2 report state=active \
         nodes=1:1,27:1,64:1,65:1,66:1,67:1,68:1,72:1,73:1,74:1,75:1,76:1,80:1 ;;
     zb8)  # the real keys light, flare and put out zinc and brass; flaring reaches 24 blocks; the
@@ -863,8 +868,8 @@ p8_scenario() {
       report; quit_game
       expect_log 1 'MISTBRN event=control op=toggle_first command=activate:zinc allowed=true result=ok'
       expect_log 1 'MISTBRN event=control op=toggle_second command=activate:brass allowed=true result=ok'
-      p8_lines "R flared zinc" 1 0 11 'op=flare command=flare_pair:zinc_brass:true .*result=ok changed=1'
-      p8_lines "R flared brass" 1 11 12 'op=flare command=flare_pair:zinc_brass:true .*result=ok changed=1'
+      p8_lines "R flared zinc" 1 0 11 'op=flare command=flare:zinc .*result=ok changed=1'
+      p8_lines "R flared brass" 1 11 12 'op=flare command=flare:brass .*result=ok changed=1'
       for metal in zinc_view brass_view; do expect_log 1 "MISTBRN event=zb_view metal=${metal%_view} hit=none"; done
       p8_lines "zinc missed at 16.2 burning and 24.2 flared" 0 0 11 'event=zinc_provoke'
       p8_lines "zinc reached 23.8 flared" 1 11 12 'event=zinc_provoke .*husk'
@@ -880,6 +885,7 @@ p8_scenario() {
         if [[ -n "$start" && -n "$end" ]] && (( end - start == 40 )); then
           k_ok "$metal let the Wither go after $((end - start)) ticks"
         else k_fail "Wither under $metal from '${start}' to '${end}', expected 40"; fi
+        expect_log 1 "MISTBRN event=${metal}_verified entity=${boss:-none} "
         expect_log 1 "MISTBRN event=zb_immune metal=$metal entity=${boss:-none} kind=minecraft:wither"
       done
       expect 2 report state=active burn_zinc=off burn_brass=off ;;
