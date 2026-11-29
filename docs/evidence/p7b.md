@@ -39,3 +39,7 @@ Baterías anteriores: `p7b-1` (humo L1: nombres cortados, panel ensanchado), `p7
 - Las notificaciones de vanilla (tutorial, recetas) se dibujan sobre la esquina superior derecha del libro mientras se ven.
 - La mesa de crafteo vale solo hasta que P3c integre el alambique.
 - Solo Windows x64 en juego.
+
+## Nota del 2026-11-29
+
+Las corridas `p7b-final-*` y las posteriores citadas aquí, con sus capturas, ya no existen: el 2026-11-27 se borró `%LOCALAPPDATA%\MISTBRN-p6-dev\runs` entero. De sus builds solo queda el de `p7b-final5` (`native-0a875da-654cf401aeb7`). Los recibos (`staged\`) y los logs de compilación siguen. Los resultados de este documento son los anotados en su momento y no se pueden volver a comprobar en esas corridas.

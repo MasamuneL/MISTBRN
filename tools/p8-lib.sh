@@ -907,7 +907,7 @@ SCRIPT
       p8_zb
       p8_zb_xp 1500
       p8_buy 64 1; p8_buy 66 1
-      # An End portal carries them (`tp` across dimensions does nothing to a mob in this pin). Its
+      # An End portal carries them (a `tp` to the Nether left them where they were). Its
       # platform stays loaded, so a new id there is the crossing's and not a reload's.
       ctl command "execute in minecraft:the_end run forceload add 96 -4 103 3" >/dev/null
       ctl wait 100 >/dev/null
