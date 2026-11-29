@@ -969,6 +969,9 @@ p8_scenario() {
         k_ok "the same creature (UUID) went to the Nether and came back"
       else k_fail "UUID before, in the Nether and back: $uuid / $(p8_uuid zb9-uuid-nether) / $(p8_uuid zb9-uuid-back)"; fi
       p8_lines "one provocation before the crossing" 1 0 21 'event=zinc_provoke .*husk'
+      p8_lines "it worked on the first id" 1 0 21 "event=zinc_verified entity=${first:-x} "
+      p8_lines "it worked on the Nether id" 1 21 23 "event=zinc_verified entity=${nether:-x} "
+      p8_lines "it worked on the id once back" 1 23 22 "event=zinc_verified entity=${second:-x} "
       p8_lines "one provocation in the Nether" 1 21 23 'event=zinc_provoke .*husk'
       p8_lines "one provocation once back" 1 23 22 'event=zinc_provoke .*husk'
       if [[ -n "$first" && -n "$nether" && "$first" != "$nether" ]]; then k_ok "a new id in the Nether"
@@ -988,10 +991,11 @@ p8_scenario() {
       else k_fail "no reading of the wolf after crossing: $(head -c 300 "$dir/zb9-wolf-after.json")"; fi
       # In order: the hold, its logout, the second load, and one provocation when relit.
       if p8_between 22 0 'MISTBRN' | awk '
-          /event=zinc_provoke .*husk/ { if (loaded) again++; else held++ }
-          /event=power_cleared reason=logout power=zinc_brass/ && held && !loaded { out++ }
+          /event=zinc_provoke .*husk/ { match($0, /entity=[0-9]+/); id = substr($0, RSTART, RLENGTH); if (loaded) again++; else held++ }
+          /event=zinc_verified / && index($0, id " ") { if (loaded) works++; else worked++ }
+          /event=power_cleared reason=logout power=zinc_brass/ && worked && !loaded { out++ }
           /event=save_loaded/ { loaded = 1 }
-          END { exit !(held == 1 && out == 1 && loaded && again == 1) }'; then
+          END { exit !(held == 1 && worked == 1 && out == 1 && loaded && again == 1 && works == 1) }'; then
         k_ok "held, let go on logout, reopened and provoked once when relit"
       else k_fail "unexpected order of hold, logout, load and provocation"; fi
       if grep -aq 'event=save_loaded state=found' "$dir/zb9-reopened.log" &&
