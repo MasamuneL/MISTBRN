@@ -861,6 +861,15 @@ p8_scenario() {
       k_key z 100
       book_shot zb8-wither
       k_key g 10
+      # Two seconds of its own mind, so it chases the player by itself; then still again (its
+      # target stays), so brass has something to take away.
+      ctl command "data merge entity @e[tag=wit,limit=1] {NoAI:0b}" >/dev/null
+      ctl wait 40 >/dev/null
+      ctl command "data merge entity @e[tag=wit,limit=1] {NoAI:1b}" >/dev/null
+      ctl command "tp @e[tag=wit] 522.5 100 512.5" >/dev/null
+      ctl command "tp @s 512.5 100 512.5" >/dev/null
+      ctl wait 5 >/dev/null
+      ctl look-at 522.5 101.8 512.5 >/dev/null
       k_key x 100
       k_key g 10
       ctl command "kill @e[tag=wit]" >/dev/null
@@ -876,6 +885,7 @@ p8_scenario() {
       p8_lines "brass missed at 16.2 burning and 24.2 flared" 0 0 12 'event=brass_soothe'
       p8_lines "brass reached 23.8 flared" 1 12 0 'event=brass_soothe .*husk'
       p8_lines "G put every lit metal out" 4 0 0 'command=off:all allowed=true result=ok changed=1'
+      expect_log 1 'MISTBRN event=brass_soothe entity=[0-9]* kind=minecraft:wither boss=true chaser=true'
       # Cut 40 ticks after it was taken, the metal still lit.
       for metal in zinc brass; do
         boss="$(p8_first "MISTBRN event=$([[ $metal == zinc ]] && echo zinc_provoke || echo brass_soothe) .*kind=minecraft:wither boss=true" entity)"
