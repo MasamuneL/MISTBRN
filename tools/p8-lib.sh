@@ -162,7 +162,7 @@ p8_map_shots() {
   for _ in 1 2 3; do p8_drag "$x" "$y" -60; done
   book_shot "$1-down"; p8_shown "$1-down" 67 80
   p8_drag "$x" "$y" 60
-  ctl scroll-at "$x" "$y" -3 >/dev/null; book_shot "$1-all"; p8_shown "$1-all" 27 66 67 68 74 75 76 80
+  ctl scroll-at "$x" "$y" -3 >/dev/null; book_shot "$1-all"; p8_shown "$1-all" 27 64 65 66 67 68 72 73 74 75 76 80
   ctl scroll-at "$x" "$y" 3 >/dev/null; p8_drag "$x" "$y" 60
 }
 
