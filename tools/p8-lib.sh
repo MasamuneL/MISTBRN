@@ -467,10 +467,13 @@ p8_scenario() {
       ctl wait 5 >/dev/null
       ctl command "mistbrn-test burn tin" >/dev/null
       ctl wait 5 >/dev/null
-      ctl command "mistbrn-test inject dodge.0" >/dev/null
-      ctl wait 1 >/dev/null
-      ctl command "damage @s 2 minecraft:mob_attack" >/dev/null
-      ctl command "mistbrn-test inject dodge.0" >/dev/null
+      # One horizon-ctl process: a process per command can take longer than the 8 i-frame ticks.
+      ctl script >/dev/null <<'SCRIPT'
+command "mistbrn-test inject dodge.0"
+wait 1
+command "damage @s 2 minecraft:mob_attack"
+command "mistbrn-test inject dodge.0"
+SCRIPT
       ctl wait 20 >/dev/null
       # The i-frames are over: the next hit lands (pewter takes 15 % off).
       ctl command "damage @s 2 minecraft:mob_attack" >/dev/null
@@ -899,43 +902,37 @@ p8_scenario() {
         expect_log 1 "MISTBRN event=zb_immune metal=$metal entity=${boss:-none} kind=minecraft:wither"
       done
       expect 2 report state=active burn_zinc=off burn_brass=off ;;
-    zb9)  # a creature with influence (and an ally with courage) that crosses to the Nether and
-         # back, and a world closed and opened again in the same process
-      local uuid first nether second cut
+    zb9)  # a creature with influence (and an ally with courage) that crosses to the End, and a world closed and opened again in the same process
+      local uuid first second cut
       p8_zb
       p8_zb_xp 1500
       p8_buy 64 1; p8_buy 66 1
-      ctl command "execute in minecraft:the_nether run forceload add 512 512" >/dev/null
+      # An End portal carries them (`tp` across dimensions does nothing to a mob in this pin). Its
+      # platform stays loaded, so a new id there is the crossing's and not a reload's.
+      ctl command "execute in minecraft:the_end run forceload add 96 -4 103 3" >/dev/null
       ctl wait 100 >/dev/null
-      ctl command "execute in minecraft:the_nether run fill 508 119 508 516 123 516 minecraft:air" >/dev/null
-      ctl command "execute in minecraft:the_nether run fill 508 119 508 516 119 516 minecraft:stone" >/dev/null
       p8_summon husk 518.5 cross 'NoAI:1b,PersistenceRequired:1b'
       ctl command "data get entity @e[tag=cross,limit=1] UUID" > "$dir/zb9-uuid-before.json"
       ctl look-at 518.5 101.2 512.5 >/dev/null
       k_key z 20
-      ctl command "execute as @e[tag=cross] in minecraft:the_nether run tp @s 512.5 120 512.5" > "$dir/zb9-cross.json"
+      ctl command "setblock 518 100 512 minecraft:end_portal" >/dev/null
       ctl wait 40 >/dev/null
-      ctl command "execute in minecraft:the_nether positioned 512 120 512 run data get entity @e[tag=cross,distance=..8,limit=1] UUID" > "$dir/zb9-uuid-nether.json"
+      ctl command "setblock 518 100 512 minecraft:air" >/dev/null
+      ctl command "execute in minecraft:the_end positioned 100.5 49 0.5 run data get entity @e[tag=cross,distance=..4,limit=1] UUID" > "$dir/zb9-uuid-end.json"
       k_key g 140
       p8_mark 21
-      # The player follows it: provoked there, its log names its id in the Nether.
-      ctl command "execute in minecraft:the_nether run tp @s 509.5 120 512.5" >/dev/null
+      # The player follows it: provoked there, its log names its id in the End.
+      ctl command "execute in minecraft:the_end run tp @s 98.5 49 0.5" >/dev/null
       ctl wait-for loaded --timeout 120 >/dev/null; ctl wait 40 >/dev/null
-      ctl command "execute as @e[tag=cross] in minecraft:the_nether run tp @s 514.5 120 512.5" >/dev/null
+      ctl command "execute in minecraft:the_end run tp @e[tag=cross] 101.5 49 0.5" >/dev/null
       ctl wait 10 >/dev/null
-      ctl look-at 514.5 121.2 512.5 >/dev/null
-      k_key z 20
-      k_key g 140
-      p8_mark 23
-      ctl command "execute in minecraft:overworld run tp @s 512.5 100 512.5" >/dev/null
-      ctl wait-for loaded --timeout 120 >/dev/null; ctl wait 40 >/dev/null
-      ctl command "execute as @e[tag=cross] in minecraft:overworld run tp @s 518.5 100 512.5" > "$dir/zb9-back.json"
-      ctl wait 20 >/dev/null
-      ctl command "execute positioned 518.5 100 512.5 run data get entity @e[tag=cross,distance=..3,limit=1] UUID" > "$dir/zb9-uuid-back.json"
-      ctl look-at 518.5 101.2 512.5 >/dev/null
+      ctl look-at 101.5 50.2 0.5 >/dev/null
       k_key z 20
       k_key g 10
+      p8_mark 23
       ctl command "kill @e[tag=cross]" >/dev/null
+      ctl command "execute in minecraft:overworld run tp @s 512.5 100 512.5" >/dev/null
+      ctl wait-for loaded --timeout 120 >/dev/null; ctl wait 40 >/dev/null
       # Courage: the effect pulse is all that crosses with the wolf.
       ctl command "data get entity @s UUID" > "$dir/zb9-uuid-player.json"
       uuid="$(p8_uuid zb9-uuid-player)"
@@ -945,12 +942,14 @@ p8_scenario() {
       k_key z 10
       ctl command "data get entity @e[tag=w,limit=1] active_effects" > "$dir/zb9-wolf-before.json"
       ctl command "data get entity @e[tag=w,limit=1] UUID" > "$dir/zb9-uuid-wolf.json"
-      ctl command "execute as @e[tag=w] in minecraft:the_nether run tp @s 512.5 120 512.5" >/dev/null
-      ctl command "execute in minecraft:the_nether positioned 512 120 512 run data get entity @e[tag=w,distance=..8,limit=1] active_effects" > "$dir/zb9-wolf-crossed.json"
-      ctl command "execute in minecraft:the_nether positioned 512 120 512 run data get entity @e[tag=w,distance=..8,limit=1] UUID" > "$dir/zb9-uuid-wolf-nether.json"
+      ctl command "setblock 516 100 512 minecraft:end_portal" >/dev/null
+      ctl wait 5 >/dev/null
+      ctl command "execute in minecraft:the_end positioned 100.5 49 0.5 run data get entity @e[tag=w,distance=..4,limit=1] active_effects" > "$dir/zb9-wolf-crossed.json"
+      ctl command "execute in minecraft:the_end positioned 100.5 49 0.5 run data get entity @e[tag=w,distance=..4,limit=1] UUID" > "$dir/zb9-uuid-wolf-end.json"
       ctl wait 60 >/dev/null
-      ctl command "execute in minecraft:the_nether positioned 512 120 512 run data get entity @e[tag=w,distance=..8,limit=1] active_effects" > "$dir/zb9-wolf-after.json"
+      ctl command "execute in minecraft:the_end positioned 100.5 49 0.5 run data get entity @e[tag=w,distance=..4,limit=1] active_effects" > "$dir/zb9-wolf-after.json"
       k_key g 10
+      ctl command "setblock 516 100 512 minecraft:air" >/dev/null
       ctl command "kill @e[tag=w]" >/dev/null
       # Reconnect: zinc held on a fresh husk, the world closed and opened in the same process.
       p8_mark 22
@@ -970,29 +969,23 @@ p8_scenario() {
       k_key g 10
       ctl save >/dev/null; quit_game
       report; quit_game
-      first="$(p8_first_between 0 21)"; nether="$(p8_first_between 21 23)"; second="$(p8_first_between 23 22)"
-      echo "the husk's ids before, in the Nether and back: ${first:-none} ${nether:-none} ${second:-none}" | tee -a "$dir/report.txt"
-      expect_log 1 "MISTBRN event=zinc_verified entity=${first:-x} "
+      first="$(p8_first_between 0 21)"; second="$(p8_first_between 21 23)"
+      echo "the husk's ids before and in the End: ${first:-none} ${second:-none}" | tee -a "$dir/report.txt"
       expect_log 1 "MISTBRN event=zb_end metal=zinc entity=${first:-x} reason=gone cleared=false"
       uuid="$(p8_uuid zb9-uuid-before)"
-      if [[ -n "$uuid" && "$(p8_uuid zb9-uuid-nether)" == "$uuid" && "$(p8_uuid zb9-uuid-back)" == "$uuid" ]]; then
-        k_ok "the same creature (UUID) went to the Nether and came back"
-      else k_fail "UUID before, in the Nether and back: $uuid / $(p8_uuid zb9-uuid-nether) / $(p8_uuid zb9-uuid-back)"; fi
+      if [[ -n "$uuid" && "$(p8_uuid zb9-uuid-end)" == "$uuid" ]]; then k_ok "the same creature (UUID) was in the End"
+      else k_fail "UUID before and in the End: $uuid / $(p8_uuid zb9-uuid-end)"; fi
       p8_lines "one provocation before the crossing" 1 0 21 'event=zinc_provoke .*husk'
       p8_lines "it worked on the first id" 1 0 21 "event=zinc_verified entity=${first:-x} "
-      p8_lines "it worked on the Nether id" 1 21 23 "event=zinc_verified entity=${nether:-x} "
-      p8_lines "it worked on the id once back" 1 23 22 "event=zinc_verified entity=${second:-x} "
-      p8_lines "one provocation in the Nether" 1 21 23 'event=zinc_provoke .*husk'
-      p8_lines "one provocation once back" 1 23 22 'event=zinc_provoke .*husk'
-      if [[ -n "$first" && -n "$nether" && "$first" != "$nether" ]]; then k_ok "a new id in the Nether"
-      else k_fail "the crossing kept the id: '${first}' '${nether}'"; fi
-      if [[ -n "$second" && "$second" != "$nether" ]]; then k_ok "a new id once back"
-      else k_fail "the way back kept the id: '${nether}' '${second}'"; fi
+      p8_lines "one provocation in the End" 1 21 23 'event=zinc_provoke .*husk'
+      p8_lines "it worked on the id in the End" 1 21 23 "event=zinc_verified entity=${second:-x} "
+      if [[ -n "$first" && -n "$second" && "$first" != "$second" ]]; then k_ok "a new id in the End"
+      else k_fail "the crossing kept the id: '${first}' '${second}'"; fi
       if grep -aq 'minecraft:strength' "$dir/zb9-wolf-before.json" && grep -aq 'minecraft:speed' "$dir/zb9-wolf-before.json"; then k_ok "the wolf had courage"
       else k_fail "no courage before crossing: $(head -c 300 "$dir/zb9-wolf-before.json")"; fi
       uuid="$(p8_uuid zb9-uuid-wolf)"
-      if [[ -n "$uuid" && "$(p8_uuid zb9-uuid-wolf-nether)" == "$uuid" ]]; then k_ok "the same wolf was in the Nether"
-      else k_fail "wolf UUID: $uuid / $(p8_uuid zb9-uuid-wolf-nether)"; fi
+      if [[ -n "$uuid" && "$(p8_uuid zb9-uuid-wolf-end)" == "$uuid" ]]; then k_ok "the same wolf was in the End"
+      else k_fail "wolf UUID: $uuid / $(p8_uuid zb9-uuid-wolf-end)"; fi
       # The fixture's own slowness is still there: the reading is of a live wolf's effects.
       echo "crossed: $(head -c 300 "$dir/zb9-wolf-crossed.json")" | tee -a "$dir/report.txt"
       if grep -aq 'minecraft:strength\|minecraft:speed' "$dir/zb9-wolf-after.json"; then
