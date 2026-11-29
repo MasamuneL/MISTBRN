@@ -154,8 +154,9 @@ const SECTORS: [Sector; 4] = [
                 (
                     Slot::Innate,
                     [
-                        Slot::Node(NODE_BRASS_RANGE),
+                        // Range on the side of the outer reach bridge, whose line it ends.
                         Slot::Node(NODE_BRASS_DURATION),
+                        Slot::Node(NODE_BRASS_RANGE),
                     ],
                 ),
                 (
@@ -473,6 +474,41 @@ mod tests {
         assert_eq!(seen, catalog);
         // 6 general + 4 sectors × (2 branches × 3 × 3 + combined) + 4 bridges.
         assert_eq!(places.len(), 6 + 4 * 19 + 4);
+    }
+
+    // Catches the outer reach bridge's lines crossing another link, or running over another
+    // node or the rank marks under it (they read as that node's own).
+    #[test]
+    fn the_outer_reach_lines_stay_clear() {
+        let (places, links) = map_layout();
+        let cross = |o: [f32; 2], a: [f32; 2], b: [f32; 2]| {
+            (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+        };
+        let bridge = Target::Node(NODE_OUTER_REACH);
+        let lines: Vec<_> = links.iter().filter(|l| l.2 == bridge).collect();
+        assert_eq!(lines.len(), 2);
+        for &&(a, b, _) in &lines {
+            for &(c, d, into) in &links {
+                // Links that share an end only touch there.
+                if a != c && a != d && b != c && b != d {
+                    let crosses = cross(a, b, c) * cross(a, b, d) < 0.0
+                        && cross(c, d, a) * cross(c, d, b) < 0.0;
+                    assert!(!crosses, "crosses the link into {into:?}");
+                }
+            }
+            let length = (b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2);
+            for place in places.iter().filter(|p| p.at != a && p.at != b) {
+                for drop in [0.0, NODE_U / 2.0 + 4.0] {
+                    let p = [place.at[0], place.at[1] + drop];
+                    let t =
+                        ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / length;
+                    let t = t.clamp(0.0, 1.0);
+                    let near = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+                    let gap = ((p[0] - near[0]).powi(2) + (p[1] - near[1]).powi(2)).sqrt();
+                    assert!(gap >= 10.0, "{gap} from {:?} (+{drop})", place.target);
+                }
+            }
+        }
     }
 
     // Catches a node drawn in another sector than the one whose points it costs.

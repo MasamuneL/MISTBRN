@@ -130,6 +130,70 @@ p8_migrate() {
   else k_fail "expected raw schema 4 after save, got $after"; fi
 }
 
+# p8_first REGEX FIELD: FIELD of the first launch-1 line matching REGEX (empty when none).
+p8_first() {
+  { grep -a -- "$1" "$(log 1)" || true; } | head -1 | tr ' ' '\n' | sed -n "s/^$2=//p"
+}
+
+# p8_drag X Y DY: drags the map DY GUI pixels down from a fixed point of it (buys nothing).
+p8_drag() {
+  ctl drag-at "$1" "$2" "$1" $(($2 + $3 / 2)) "$1" $(($2 + $3)) >/dev/null
+  ctl wait 10 >/dev/null
+}
+
+# p8_shown CAPTURE CODE...: those nodes are wholly on the map's canvas now.
+p8_shown() {
+  local name="$1" code; shift
+  for code in "$@"; do
+    if book_at "node.$code" >/dev/null; then k_ok "$name shows node $code"
+    else k_fail "$name: node $code is not on the canvas"; fi
+  done
+}
+
+# p8_map_shots NAME: the zinc/brass sector at 100 %, its upper part (bridge 27), its lower part,
+# and all of it zoomed out. The pointer stays where node 64 was when the book opened (a node
+# half out of the canvas has no coordinates).
+p8_map_shots() {
+  local from x y
+  if ! from="$(book_xy node.64)"; then k_fail "node 64 out of the map's window"; return 0; fi
+  x="$(printf '%.0f' "${from% *}")"; y="$(printf '%.0f' "${from#* }")"
+  book_shot "$1-sector"
+  p8_drag "$x" "$y" 60; book_shot "$1-up"; p8_shown "$1-up" 27
+  for _ in 1 2 3; do p8_drag "$x" "$y" -60; done
+  book_shot "$1-down"; p8_shown "$1-down" 67 80
+  p8_drag "$x" "$y" 60
+  ctl scroll-at "$x" "$y" -3 >/dev/null; book_shot "$1-all"; p8_shown "$1-all" 27 64 65 66 67 68 72 73 74 75 76 80
+  ctl scroll-at "$x" "$y" 3 >/dev/null; p8_drag "$x" "$y" 60
+}
+
+# p8_mark N: a line of its own in the game's log (event=test_credit metal=iron milli=N).
+p8_mark() { ctl command "mistbrn-test credit iron $1" >/dev/null; ctl wait 2 >/dev/null; }
+
+# p8_between FROM TO REGEX: launch-1 lines matching REGEX after mark FROM and before mark TO
+# (0: from the start / to the end).
+p8_between() {
+  awk -v from="$1" -v to="$2" -v re="$3" '
+    BEGIN { on = from == 0 }
+    $0 ~ "event=test_credit metal=iron milli=" from " " { on = 1 }
+    to != 0 && $0 ~ "event=test_credit metal=iron milli=" to " " { on = 0 }
+    on && $0 ~ re' "$(log 1)"
+}
+
+# p8_first_between FROM TO: the id of the first husk provoked between two marks.
+p8_first_between() {
+  p8_between "$1" "$2" 'event=zinc_provoke .*husk' |
+    awk '!id && match($0, /entity=[0-9]+/) { id = substr($0, RSTART + 7, RLENGTH - 7) } END { print id }'
+}
+
+# p8_lines LABEL WANT FROM TO REGEX: exactly WANT such lines.
+p8_lines() {
+  local n; n="$(p8_between "$3" "$4" "$5" | grep -c . || true)"
+  if [[ "$n" == "$2" ]]; then k_ok "$1 ($n)"; else k_fail "$1: $n lines, expected $2"; fi
+}
+
+# p8_uuid FILE: the UUID a `data get … UUID` answer holds, or nothing.
+p8_uuid() { grep -aom1 '\[I;[^]]*\]' "$dir/$1.json" || true; }
+
 # p8_scenario: returns 1 for any other scenario name.
 p8_scenario() {
   case "$scenario" in
@@ -403,10 +467,13 @@ p8_scenario() {
       ctl wait 5 >/dev/null
       ctl command "mistbrn-test burn tin" >/dev/null
       ctl wait 5 >/dev/null
-      ctl command "mistbrn-test inject dodge.0" >/dev/null
-      ctl wait 1 >/dev/null
-      ctl command "damage @s 2 minecraft:mob_attack" >/dev/null
-      ctl command "mistbrn-test inject dodge.0" >/dev/null
+      # One horizon-ctl process: a process per command can take longer than the 8 i-frame ticks.
+      ctl script >/dev/null <<'SCRIPT'
+command "mistbrn-test inject dodge.0"
+wait 1
+command "damage @s 2 minecraft:mob_attack"
+command "mistbrn-test inject dodge.0"
+SCRIPT
       ctl wait 20 >/dev/null
       # The i-frames are over: the next hit lands (pewter takes 15 % off).
       ctl command "damage @s 2 minecraft:mob_attack" >/dev/null
@@ -723,6 +790,222 @@ p8_scenario() {
       expect_log 1 "MISTBRN event=zb_end metal=zinc entity=${again:-x} reason=dimension cleared=true"
       expect_log 1 'MISTBRN event=power_cleared reason=logout power=zinc_brass'
       expect 2 report state=active nodes=1:1,27:1,64:1,72:1 ;;
+    zb7)  # the whole zinc/brass sector on the map, keyboard purchase of code 64, and every
+         # sub-node bought (captures before and after, reviewed by hand)
+      local code
+      p8_zb
+      ctl command "mistbrn-test credit iron 10000" >/dev/null
+      ctl command "mistbrn-test credit steel 10000" >/dev/null
+      p8_zb_xp 12000
+      p8_knowledge
+      ctl command "mistbrn-test xp 100" >/dev/null
+      ctl command "mistbrn-test evidence 1 3" >/dev/null
+      ctl command "mistbrn-test evidence 2 3" >/dev/null
+      ctl command "mistbrn-test inject conclude.3.0" >/dev/null; ctl wait 20 >/dev/null
+      ctl command "mistbrn-test inject select_zinc_brass" >/dev/null; ctl wait 10 >/dev/null
+      book_quiet
+      book_open zb7-open
+      p8_map_shots zb7-before
+      # Keyboard only: Tab until the focus is on 64, Enter buys it (op 9).
+      for _ in $(seq 60); do
+        ctl key tab tap >/dev/null; ctl wait 4 >/dev/null
+        grep -a 'MISTBRN event=book_key ' "$sockdir/l$launch_no.log" | tail -1 | grep -q 'focus=node\.64 ' && break
+      done
+      book_shot zb7-focus-64
+      ctl key enter tap >/dev/null; ctl wait 10 >/dev/null
+      book_shot zb7-bought-64
+      k_key esc 10
+      for code in 65 66 67 68 72 73 74 75 76 80 1 27; do p8_buy "$code" 1; done
+      book_open zb7-after-open
+      p8_map_shots zb7-after
+      k_key esc 10
+      ctl save >/dev/null; quit_game
+      report; quit_game
+      expect_log 1 'MISTBRN event=book_key key=Next repeat=false focus=node\.64 '
+      expect_log 1 'MISTBRN event=book_key key=Activate repeat=false focus=node\.64 '
+      expect_log 1 'MISTBRN event=purchase node=zinc_range rank=1 result=ok'
+      # Nothing asked for until Enter (the drags start on 64 and must not buy it); then 64 alone.
+      if awk '/book_key key=Activate repeat=false focus=node\.64 / { enter = 1 }
+          /notebook result=request:Purchase/ { if (!enter) bad = 1; if (/code: 64, rank: 1/) asked++; else bad = 1 }
+          /event=purchase node=zinc_range rank=1 result=ok/ { if (asked) bought++; else bad = 1 }
+          END { exit !(asked == 1 && bought == 1 && !bad) }' "$(log 1)"; then k_ok "Enter alone bought 64, once"
+      else k_fail "64 was not bought once, by Enter alone"; fi
+      expect 2 report state=active \
+        nodes=1:1,27:1,64:1,65:1,66:1,67:1,68:1,72:1,73:1,74:1,75:1,76:1,80:1 ;;
+    zb8)  # the real keys light, flare and put out zinc and brass; flaring reaches 24 blocks; the
+         # Wither is cut at 40 ticks by each metal
+      local metal boss start end
+      p8_zb
+      ctl command "mistbrn-test credit zinc 60000" >/dev/null
+      ctl command "mistbrn-test credit brass 60000" >/dev/null
+      # The view meets a creature's box (and 0.3 of margin) 0.6 short of its centre: met
+      # at 16.2 (past 16, burning), 24.2 (past 24, flared) and 23.8 blocks (within 24, flared).
+      p8_summon husk 529.3 far 'NoAI:1b'
+      for metal in zinc brass; do
+        ctl command "tp @e[tag=far] 529.3 100 512.5" >/dev/null
+        ctl look-at 529.3 101.2 512.5 >/dev/null
+        ctl wait 5 >/dev/null
+        k_key "$([[ $metal == zinc ]] && echo z || echo x)" 40
+        ctl command "tp @e[tag=far] 537.3 100 512.5" >/dev/null
+        ctl look-at 537.3 101.2 512.5 >/dev/null
+        ctl wait 5 >/dev/null
+        k_key r 40
+        p8_mark "$([[ $metal == zinc ]] && echo 11 || echo 12)"
+        ctl command "tp @e[tag=far] 536.9 100 512.5" >/dev/null
+        ctl look-at 536.9 101.2 512.5 >/dev/null
+        ctl wait 40 >/dev/null
+        k_key g 10
+      done
+      book_shot zb8-far
+      ctl command "kill @e[tag=far]" >/dev/null
+      # One Wither, each metal in turn (immunity is per metal).
+      p8_summon wither 522.5 wit 'NoAI:1b'
+      ctl look-at 522.5 101.8 512.5 >/dev/null
+      k_key z 100
+      book_shot zb8-wither
+      k_key g 10
+      # Two seconds of its own mind, so it chases the player by itself; then still again (its
+      # target stays), so brass has something to take away.
+      ctl command "data merge entity @e[tag=wit,limit=1] {NoAI:0b}" >/dev/null
+      ctl wait 40 >/dev/null
+      ctl command "data merge entity @e[tag=wit,limit=1] {NoAI:1b}" >/dev/null
+      ctl command "tp @e[tag=wit] 522.5 100 512.5" >/dev/null
+      ctl command "tp @s 512.5 100 512.5" >/dev/null
+      ctl wait 5 >/dev/null
+      ctl look-at 522.5 101.8 512.5 >/dev/null
+      k_key x 100
+      k_key g 10
+      ctl command "kill @e[tag=wit]" >/dev/null
+      ctl save >/dev/null; quit_game
+      report; quit_game
+      expect_log 1 'MISTBRN event=control op=toggle_first command=activate:zinc allowed=true result=ok'
+      expect_log 1 'MISTBRN event=control op=toggle_second command=activate:brass allowed=true result=ok'
+      p8_lines "R flared zinc" 1 0 11 'op=flare command=flare:zinc .*result=ok changed=1'
+      p8_lines "R flared brass" 1 11 12 'op=flare command=flare:brass .*result=ok changed=1'
+      for metal in zinc_view brass_view; do expect_log 1 "MISTBRN event=zb_view metal=${metal%_view} hit=none"; done
+      p8_lines "zinc missed at 16.2 burning and 24.2 flared" 0 0 11 'event=zinc_provoke'
+      p8_lines "zinc reached 23.8 flared" 1 11 12 'event=zinc_provoke .*husk'
+      p8_lines "brass missed at 16.2 burning and 24.2 flared" 0 0 12 'event=brass_soothe'
+      p8_lines "brass reached 23.8 flared" 1 12 0 'event=brass_soothe .*husk'
+      p8_lines "G put every lit metal out" 4 0 0 'command=off:all allowed=true result=ok changed=1'
+      expect_log 1 'MISTBRN event=brass_soothe entity=[0-9]* kind=minecraft:wither boss=true chaser=true'
+      # Cut 40 ticks after it was taken, the metal still lit.
+      for metal in zinc brass; do
+        boss="$(p8_first "MISTBRN event=$([[ $metal == zinc ]] && echo zinc_provoke || echo brass_soothe) .*kind=minecraft:wither boss=true" entity)"
+        # Brass logs no tick when it takes a creature: its first sight of the effect stands in.
+        start="$(p8_first "MISTBRN event=$([[ $metal == zinc ]] && echo zinc_provoke || echo brass_verified) entity=${boss:-x} " tick)"
+        end="$(p8_first "MISTBRN event=zb_end metal=$metal entity=${boss:-x} reason=time cleared=true" tick)"
+        if [[ -n "$start" && -n "$end" ]] && (( end - start == 40 )); then
+          k_ok "$metal let the Wither go after $((end - start)) ticks"
+        else k_fail "Wither under $metal from '${start}' to '${end}', expected 40"; fi
+        expect_log 1 "MISTBRN event=${metal}_verified entity=${boss:-none} "
+        expect_log 1 "MISTBRN event=zb_immune metal=$metal entity=${boss:-none} kind=minecraft:wither"
+      done
+      expect 2 report state=active burn_zinc=off burn_brass=off ;;
+    zb9)  # a creature with influence (and an ally with courage) that crosses to the End, and a world closed and opened again in the same process
+      local uuid first second cut
+      p8_zb
+      p8_zb_xp 1500
+      p8_buy 64 1; p8_buy 66 1
+      # An End portal carries them (`tp` across dimensions does nothing to a mob in this pin). Its
+      # platform stays loaded, so a new id there is the crossing's and not a reload's.
+      ctl command "execute in minecraft:the_end run forceload add 96 -4 103 3" >/dev/null
+      ctl wait 100 >/dev/null
+      p8_summon husk 518.5 cross 'NoAI:1b,PersistenceRequired:1b'
+      ctl command "data get entity @e[tag=cross,limit=1] UUID" > "$dir/zb9-uuid-before.json"
+      ctl look-at 518.5 101.2 512.5 >/dev/null
+      k_key z 20
+      ctl command "setblock 518 100 512 minecraft:end_portal" >/dev/null
+      ctl wait 40 >/dev/null
+      ctl command "setblock 518 100 512 minecraft:air" >/dev/null
+      ctl command "execute in minecraft:the_end positioned 100.5 49 0.5 run data get entity @e[tag=cross,distance=..4,limit=1] UUID" > "$dir/zb9-uuid-end.json"
+      k_key g 140
+      p8_mark 21
+      # The player follows it: provoked there, its log names its id in the End.
+      ctl command "execute in minecraft:the_end run tp @s 98.5 49 0.5" >/dev/null
+      ctl wait-for loaded --timeout 120 >/dev/null; ctl wait 40 >/dev/null
+      ctl command "execute in minecraft:the_end run tp @e[tag=cross] 101.5 49 0.5" >/dev/null
+      ctl wait 10 >/dev/null
+      ctl look-at 101.5 50.2 0.5 >/dev/null
+      k_key z 20
+      k_key g 10
+      p8_mark 23
+      ctl command "kill @e[tag=cross]" >/dev/null
+      ctl command "execute in minecraft:overworld run tp @s 512.5 100 512.5" >/dev/null
+      ctl wait-for loaded --timeout 120 >/dev/null; ctl wait 40 >/dev/null
+      # Courage: the effect pulse is all that crosses with the wolf.
+      ctl command "data get entity @s UUID" > "$dir/zb9-uuid-player.json"
+      uuid="$(p8_uuid zb9-uuid-player)"
+      [[ -n "$uuid" ]] || k_fail "no player UUID read"
+      p8_summon wolf 516.5 w "Owner:$uuid,NoAI:1b,PersistenceRequired:1b"
+      ctl look-at 516.5 100.4 512.5 >/dev/null
+      k_key z 10
+      ctl command "data get entity @e[tag=w,limit=1] active_effects" > "$dir/zb9-wolf-before.json"
+      ctl command "data get entity @e[tag=w,limit=1] UUID" > "$dir/zb9-uuid-wolf.json"
+      ctl command "setblock 516 100 512 minecraft:end_portal" >/dev/null
+      ctl wait 5 >/dev/null
+      ctl command "execute in minecraft:the_end positioned 100.5 49 0.5 run data get entity @e[tag=w,distance=..4,limit=1] active_effects" > "$dir/zb9-wolf-crossed.json"
+      ctl command "execute in minecraft:the_end positioned 100.5 49 0.5 run data get entity @e[tag=w,distance=..4,limit=1] UUID" > "$dir/zb9-uuid-wolf-end.json"
+      ctl wait 60 >/dev/null
+      ctl command "execute in minecraft:the_end positioned 100.5 49 0.5 run data get entity @e[tag=w,distance=..4,limit=1] active_effects" > "$dir/zb9-wolf-after.json"
+      k_key g 10
+      ctl command "setblock 516 100 512 minecraft:air" >/dev/null
+      ctl command "kill @e[tag=w]" >/dev/null
+      # Reconnect: zinc held on a fresh husk, the world closed and opened in the same process.
+      p8_mark 22
+      p8_summon husk 518.5 re 'NoAI:1b,PersistenceRequired:1b'
+      ctl look-at 518.5 101.2 512.5 >/dev/null
+      k_key z 20
+      ctl pause >/dev/null
+      ctl click-button "Save and Quit" >/dev/null
+      ctl wait-for screen title --timeout 120 >/dev/null
+      cut="$(wc -l < "$sockdir/l$launch_no.log")"
+      ctl open "$world" >/dev/null
+      ctl wait-for loaded --timeout 120 >/dev/null
+      ctl wait 100 >/dev/null
+      tail -n "+$((cut + 1))" "$sockdir/l$launch_no.log" | grep -a 'MISTBRN' > "$dir/zb9-reopened.log" || true
+      ctl look-at 518.5 101.2 512.5 >/dev/null
+      k_key z 20
+      k_key g 10
+      ctl save >/dev/null; quit_game
+      report; quit_game
+      first="$(p8_first_between 0 21)"; second="$(p8_first_between 21 23)"
+      echo "the husk's ids before and in the End: ${first:-none} ${second:-none}" | tee -a "$dir/report.txt"
+      expect_log 1 "MISTBRN event=zb_end metal=zinc entity=${first:-x} reason=gone cleared=false"
+      uuid="$(p8_uuid zb9-uuid-before)"
+      if [[ -n "$uuid" && "$(p8_uuid zb9-uuid-end)" == "$uuid" ]]; then k_ok "the same creature (UUID) was in the End"
+      else k_fail "UUID before and in the End: $uuid / $(p8_uuid zb9-uuid-end)"; fi
+      p8_lines "one provocation before the crossing" 1 0 21 'event=zinc_provoke .*husk'
+      p8_lines "it worked on the first id" 1 0 21 "event=zinc_verified entity=${first:-x} "
+      p8_lines "one provocation in the End" 1 21 23 'event=zinc_provoke .*husk'
+      p8_lines "it worked on the id in the End" 1 21 23 "event=zinc_verified entity=${second:-x} "
+      if [[ -n "$first" && -n "$second" && "$first" != "$second" ]]; then k_ok "a new id in the End"
+      else k_fail "the crossing kept the id: '${first}' '${second}'"; fi
+      if grep -aq 'minecraft:strength' "$dir/zb9-wolf-before.json" && grep -aq 'minecraft:speed' "$dir/zb9-wolf-before.json"; then k_ok "the wolf had courage"
+      else k_fail "no courage before crossing: $(head -c 300 "$dir/zb9-wolf-before.json")"; fi
+      uuid="$(p8_uuid zb9-uuid-wolf)"
+      if [[ -n "$uuid" && "$(p8_uuid zb9-uuid-wolf-end)" == "$uuid" ]]; then k_ok "the same wolf was in the End"
+      else k_fail "wolf UUID: $uuid / $(p8_uuid zb9-uuid-wolf-end)"; fi
+      # The fixture's own slowness is still there: the reading is of a live wolf's effects.
+      echo "crossed: $(head -c 300 "$dir/zb9-wolf-crossed.json")" | tee -a "$dir/report.txt"
+      if grep -aq 'minecraft:strength\|minecraft:speed' "$dir/zb9-wolf-after.json"; then
+        k_fail "courage outlived the crossing: $(head -c 300 "$dir/zb9-wolf-after.json")"
+      elif grep -aq 'minecraft:slowness' "$dir/zb9-wolf-after.json"; then k_ok "courage ran out after crossing"
+      else k_fail "no reading of the wolf after crossing: $(head -c 300 "$dir/zb9-wolf-after.json")"; fi
+      # In order: the hold, its logout, the second load, and one provocation when relit.
+      if p8_between 22 0 'MISTBRN' | awk '
+          /event=zinc_provoke .*husk/ { match($0, /entity=[0-9]+/); id = substr($0, RSTART, RLENGTH); if (loaded) again++; else held++ }
+          /event=zinc_verified / && index($0, id " ") { if (loaded) works++; else worked++ }
+          /event=power_cleared reason=logout power=zinc_brass/ && worked && !loaded { out++ }
+          /event=save_loaded/ { loaded = 1 }
+          END { exit !(held == 1 && worked == 1 && out == 1 && loaded && again == 1 && works == 1) }'; then
+        k_ok "held, let go on logout, reopened and provoked once when relit"
+      else k_fail "unexpected order of hold, logout, load and provocation"; fi
+      if grep -aq 'event=save_loaded state=found' "$dir/zb9-reopened.log" &&
+        ! grep -aqE 'event=(zinc_|brass_|zb_)' "$dir/zb9-reopened.log"; then
+        k_ok "nothing of zinc or brass came back with the world"
+      else k_fail "after reopening: $(grep -aE 'save_loaded|zinc_|brass_|zb_' "$dir/zb9-reopened.log" | head -5)"; fi
+      expect 2 report state=active burn_zinc=off ;;
     *) return 1 ;;
   esac
 }
