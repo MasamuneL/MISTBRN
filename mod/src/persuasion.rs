@@ -116,27 +116,15 @@ impl Persuasion {
         }
     }
 
-    /// The close settles the prices at once: a player who crosses a portal with the trade open
-    /// closes it before leaving, and afterwards the game refuses the write (seen in the game).
-    pub(crate) fn closed(&mut self, host: &mut dyn ServerHost, player: u128) {
-        if let Some(mut trade) = self.take_closed(player)
-            && (trade.found.is_some_and(|(_, at)| !at.in_place(host))
-                || !restore(host, &mut trade, self.tick))
-        {
-            self.closing.push(trade);
-        }
-    }
-
-    /// The trade a close ends; none when it is the close of one another menu replaced.
-    fn take_closed(&mut self, player: u128) -> Option<Trade> {
+    pub(crate) fn closed(&mut self, player: u128) {
         if let Some(left) = self.replaced.get_mut(&player) {
             *left -= 1;
             if *left == 0 {
                 self.replaced.remove(&player);
             }
-            return None;
+            return;
         }
-        self.trades.remove(&player)
+        self.closing.extend(self.trades.remove(&player));
     }
 
     /// Death, dimension change, login, logout, respawn: everything the player gave ends.
@@ -280,12 +268,47 @@ impl Persuasion {
         );
     }
 
-    /// Closed trades the close itself could not settle: the game's own prices again.
+    /// Closed trades: the game's own prices again.
     fn put_back(&mut self, host: &mut dyn ServerHost, level: LevelRef) {
-        for mut trade in std::mem::take(&mut self.closing) {
-            let here = trade.found.is_none_or(|(_, at)| at == level);
-            if !here || !restore(host, &mut trade, self.tick) {
-                self.closing.push(trade);
+        let closing = std::mem::take(&mut self.closing);
+        for mut trade in closing {
+            match trade.found {
+                Some((entity, at)) if at == level => {
+                    let read: &dyn Host = host;
+                    if trade.reopened && kind(read, entity) != TRADER {
+                        continue;
+                    }
+                    // Gone or unloaded: what its save keeps heals at the next opening.
+                    let Some(merchant) = host.merchant(entity) else {
+                        continue;
+                    };
+                    let mut refused = false;
+                    for (index, offer) in offers(host, merchant).into_iter().enumerate() {
+                        let current = offer.special_price_diff;
+                        let own = own_price(trade.prices.get(index).copied(), current);
+                        if own != current {
+                            let ok = write(host, merchant, index, offer, own);
+                            refused |= !ok;
+                            if !ok && trade.refused {
+                                continue;
+                            }
+                            eprintln!(
+                                "MISTBRN event=price_back entity={} index={index} special={own} ok={ok}",
+                                entity.id()
+                            );
+                        }
+                    }
+                    // After a player crosses a portal with the trade open the game refuses every
+                    // write to that seller (measured, pin 0a875da): tried again on every pass.
+                    // The price heals at the next opening in any case.
+                    if refused {
+                        trade.refused = true;
+                        self.closing.push(trade);
+                    }
+                }
+                // Never reached by a pass: nothing was written.
+                None => {}
+                Some(_) => self.closing.push(trade),
             }
         }
     }
@@ -353,77 +376,6 @@ impl Persuasion {
     }
 }
 
-/// Puts the game's own prices back in a closed trade. False when the game refused one: it is
-/// tried again on a later pass.
-fn restore(host: &mut dyn ServerHost, trade: &mut Trade, tick: u64) -> bool {
-    // Never reached by a pass: nothing was written.
-    let Some((entity, level)) = trade.found else {
-        return true;
-    };
-    let read: &dyn Host = host;
-    if trade.reopened && kind(read, entity) != TRADER {
-        return true;
-    }
-    // Gone or unloaded: what its save keeps heals at the next opening.
-    let Some(merchant) = host.merchant(entity) else {
-        eprintln!(
-            "MISTBRN event=price_probe entity={} merchant=none",
-            entity.id()
-        );
-        return true;
-    };
-    // Probe: a reference looked up again by its place, and how the game answers each write.
-    let read: &dyn Host = host;
-    let at = entity.position(read);
-    let fresh = at.and_then(|at| {
-        near(read, level, at, 1.0)
-            .into_iter()
-            .find(|e| e.id() == entity.id())
-    });
-    let players = host.players().server_players().len();
-    if trade.refused && tick.is_multiple_of(20) {
-        for (index, mut offer) in offers(host, merchant).into_iter().enumerate() {
-            let own = own_price(trade.prices.get(index).copied(), offer.special_price_diff);
-            offer.special_price_diff = own;
-            let old = merchant.set_offer(host, index as u32, offer.clone());
-            let again = fresh
-                .and_then(|e| host.merchant(e))
-                .map(|m| m.set_offer(host, index as u32, offer));
-            let read: &dyn Host = host;
-            eprintln!(
-                "MISTBRN event=price_probe entity={} tick={tick} at={at:?} fresh={} same={} old={old:?} again={again:?} in_place={} trading={} players={players}",
-                entity.id(),
-                fresh.is_some(),
-                fresh == Some(entity),
-                level.in_place(read),
-                merchant.trading_player(read).is_some()
-            );
-        }
-    }
-    let mut settled = true;
-    for (index, offer) in offers(host, merchant).into_iter().enumerate() {
-        let current = offer.special_price_diff;
-        let own = own_price(trade.prices.get(index).copied(), current);
-        if own == current {
-            continue;
-        }
-        let ok = write(host, merchant, index, offer, own);
-        settled &= ok;
-        if ok || !trade.refused {
-            let read: &dyn Host = host;
-            eprintln!(
-                "MISTBRN event=price_back entity={} index={index} special={own} ok={ok} in_place={} alive={} offers={:?}",
-                entity.id(),
-                level.in_place(read),
-                alive(read, entity),
-                merchant.offers(read).map(|o| o.len())
-            );
-        }
-    }
-    trade.refused |= !settled;
-    settled
-}
-
 fn offers(host: &dyn Host, merchant: MerchantRef) -> Vec<MerchantOffer> {
     merchant.offers(host).unwrap_or_default()
 }
@@ -487,12 +439,10 @@ mod tests {
         // Another seller's trade replaces it: its open is told before the old one's close.
         p.clicked(PLAYER, 41);
         p.opened(PLAYER, "minecraft:merchant");
-        assert!(p.take_closed(PLAYER).is_none());
+        p.closed(PLAYER);
         assert_eq!(p.trades[&PLAYER].seller, 41);
         assert_eq!(p.closing.len(), 1);
-        let last = p.take_closed(PLAYER).unwrap();
-        assert_eq!(last.seller, 41);
-        p.closing.push(last);
+        p.closed(PLAYER);
         assert!(p.trades.is_empty());
         assert_eq!(p.closing.len(), 2);
         // The same seller again: its pending return is marked, not lost.

@@ -91,6 +91,29 @@ ps_light() {
 }
 ps_dark() { k_key x 10; }
 
+# ps_portal: a real portal to the End under the player. ps_back TAG LABEL KIND: back from it.
+# The seller may keep the written price (the game refuses every write after a crossing: only
+# noted), but its next trade charges the full price and leaves nothing written.
+ps_portal() {
+  ctl command "forceload add 512 512" >/dev/null
+  ctl command "setblock 512 100 512 minecraft:end_portal" >/dev/null
+  ctl wait 60 >/dev/null
+  ctl wait-for loaded --timeout 120 >/dev/null; ctl wait 40 >/dev/null
+  ctl state > "$dir/$scenario-end.json"
+  if grep -aq 'minecraft:the_end' "$dir/$scenario-end.json"; then k_ok "in the End"; else k_fail "did not reach the End"; fi
+}
+ps_back() {
+  ctl command "execute in minecraft:overworld run setblock 512 100 512 minecraft:air" >/dev/null
+  ps_try "$2-left" command "data get entity @e[tag=$1,limit=1] Offers.Recipes[0]" || true
+  echo "LEFT $2 $(grep -aoE 'specialPrice"?: ?-?[0-9]+' "$dir/$scenario-$2-left.json" || echo none)" | tee -a "$dir/report.txt"
+  ctl command "execute in minecraft:overworld run tp @s 512.5 100 512.5" >/dev/null
+  ctl wait 40 >/dev/null; ctl wait-for loaded --timeout 120 >/dev/null; ctl wait 40 >/dev/null
+  ps_id "$3" "$2-back"
+  ps_open "$2-back"; ps_special "$2-back" "$1" 0 0
+  ps_buy "$2-back" 20; ps_close "$2-back"
+  ps_special "$2-back-closed" "$1" 0 0
+}
+
 ps_setup() {
   p8_zb
   ctl command "difficulty peaceful" >/dev/null
@@ -173,15 +196,9 @@ ps_scenario() {
       ps_seller villager e "$PS_JOB,NoAI:1b,Offers:{Recipes:[$(ps_offer 0)]}"
       ps_light crossing
       ps_open crossing; ps_special crossing-open e 0 -2
-      ctl command "forceload add 512 512" >/dev/null
-      ctl command "setblock 512 100 512 minecraft:end_portal" >/dev/null
-      ctl wait 60 >/dev/null
-      ctl wait-for loaded --timeout 120 >/dev/null; ctl wait 40 >/dev/null
-      ctl state > "$dir/$scenario-end.json"
-      if grep -aq 'minecraft:the_end' "$dir/$scenario-end.json"; then k_ok "in the End"; else k_fail "did not reach the End"; fi
+      ps_portal
       ps_seen "ended by the crossing" "event=persuade_end entity=$id reason=dimension"
-      ps_seen "put back after the crossing" "event=price_back entity=$id index=0 special=0 ok=true"
-      ps_special crossed e 0 0
+      ps_back e crossing villager
       quit_game ;;
     ps2)  # the nodes: 77 bought with the keyboard alone, 78 and 79; the flare; the cap; the map
       ps_setup
@@ -241,6 +258,13 @@ ps_scenario() {
       ps_special lit-closed w 0 0
       ps_dark; ctl wait 130 >/dev/null
       ps_open dark; ps_buy dark 20; ps_close dark
+      ps_away w
+      # The game does not work a trader's prices out again: crossing must not leave it cheap.
+      ps_seller wandering_trader p ",NoAI:1b,Offers:{Recipes:[$(ps_offer 0)]}"
+      ps_light crossing
+      ps_open crossing; ps_special crossing-open p 0 -2
+      ps_portal
+      ps_back p crossing wandering_trader
       quit_game ;;
     ps4)  # cut (and quit) with the discount written and saved: the next trade charges the full price
       ps_setup
