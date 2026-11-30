@@ -14,7 +14,7 @@ mod hud;
 mod milestones;
 mod p4;
 mod paint;
-mod persuasion_spike;
+mod persuasion;
 mod save;
 mod scenario;
 mod senses;
@@ -31,12 +31,11 @@ use mod_api::{
     LivingEntityUseItemFinishEvent, LivingFallEvent, LivingIncomingDamageEvent,
     LivingJumpPowerEvent, LoopContext, LoopSide, MovementInputEvent, PlayerChangedDimensionEvent,
     PlayerCloneEvent, PlayerContainerCloseEvent, PlayerContainerOpenEvent, PlayerDiedEvent,
-    PlayerLoggedInEvent, PlayerLoggedOutEvent, PlayerTradeEvent, RegisterCommandsEvent,
-    RegisterGuiLayersEvent, Registrar, RegistrationContext, RenderFogEvent, RightClickItemEvent,
-    RunModCommandEvent, ScreenKeyPressedPreEvent, ScreenKeyReleasedPreEvent,
-    ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
-    ScreenMouseDraggedPreEvent, ScreenMouseScrolledPreEvent, ScreenRenderPostEvent, ServerHost,
-    ServerStoppedEvent, ServerTickEvent, ServerTickPhase, TradeSelectEvent, TradeWithVillagerEvent,
+    PlayerLoggedInEvent, PlayerLoggedOutEvent, RegisterCommandsEvent, RegisterGuiLayersEvent,
+    Registrar, RegistrationContext, RenderFogEvent, RightClickItemEvent, RunModCommandEvent,
+    ScreenKeyPressedPreEvent, ScreenKeyReleasedPreEvent, ScreenMouseButtonPressedPreEvent,
+    ScreenMouseButtonReleasedPreEvent, ScreenMouseDraggedPreEvent, ScreenMouseScrolledPreEvent,
+    ScreenRenderPostEvent, ServerHost, ServerStoppedEvent, ServerTickEvent, ServerTickPhase,
 };
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -52,7 +51,7 @@ struct Allomancy {
     beach_salt: Mutex<alchemy::BeachSalt>,
     tin_pewter: Mutex<tin_pewter::TinPewterPowers>,
     zinc_brass: Mutex<zinc_brass::ZincBrassPowers>,
-    spike: Mutex<persuasion_spike::Spike>,
+    persuasion: Mutex<persuasion::Persuasion>,
 }
 
 impl Default for Allomancy {
@@ -68,7 +67,7 @@ impl Default for Allomancy {
             beach_salt: Mutex::default(),
             tin_pewter: Mutex::default(),
             zinc_brass: Mutex::default(),
-            spike: Mutex::default(),
+            persuasion: Mutex::default(),
         }
     }
 }
@@ -174,6 +173,7 @@ impl Hooks for Allomancy {
             .unwrap_or_else(PoisonError::into_inner) = alchemy::BeachSalt::default();
         *self.tin_pewter() = tin_pewter::TinPewterPowers::default();
         *self.zinc_brass() = zinc_brass::ZincBrassPowers::default();
+        *self.persuasion() = persuasion::Persuasion::default();
         let mut controls = self.controls();
         controls.purge_all();
         *controls = controls::Controls::default();
@@ -215,6 +215,7 @@ impl Hooks for Allomancy {
             let mut zinc_brass = self.zinc_brass();
             observed.extend(zinc_brass.take_observations());
             zinc_brass.begin(host, tick + 1);
+            self.persuasion().begin(tick + 1);
         }
         // Practice and evidence seen this tick (P5), after the forces that caused them.
         for (uuid, kind) in powers.take_observations().into_iter().chain(observed) {
@@ -257,10 +258,8 @@ impl Hooks for Allomancy {
         let session = self.session();
         self.milestones().tick_level(host, &session, event.level);
         self.zinc_brass().tick_level(host, &session, event.level);
+        self.persuasion().tick_level(host, &session, event.level);
         drop(session);
-        if let Ok(mut spike) = self.spike.lock() {
-            spike.tick_level(host, event.level);
-        }
         let Some(dimension) = event.level.dimension().id(host) else {
             return;
         };
@@ -366,12 +365,6 @@ impl Hooks for Allomancy {
             _ => None,
         };
         match command.literals.get(1).map(String::as_str) {
-            Some("persuade") => {
-                if let Ok(mut spike) = self.spike.lock() {
-                    spike.ask(player.uuid(), integer("count").unwrap_or(0));
-                }
-                return Flow::Cancel;
-            }
             Some("xp") => {
                 let category = integer("category")
                     .and_then(|c| u8::try_from(c).ok())
@@ -433,6 +426,7 @@ impl Hooks for Allomancy {
             .changed_dimension(&mut self.session(), event.player);
         self.tin_pewter().clear(event.player, "dimension");
         self.zinc_brass().clear(event.player, "dimension");
+        self.persuasion().clear(event.player, "dimension");
         let mut controls = self.controls();
         controls.purge(event.player);
         controls.resend(event.player);
@@ -443,10 +437,7 @@ impl Hooks for Allomancy {
         _: &mut dyn ServerHost,
         event: &mut PlayerContainerOpenEvent<'_>,
     ) {
-        eprintln!(
-            "MISTBRN event=spike_menu state=open menu={} player={}",
-            event.menu, event.player
-        );
+        self.persuasion().opened(event.player, event.menu);
         self.controls().menu_opened(event.player);
     }
 
@@ -455,59 +446,24 @@ impl Hooks for Allomancy {
         _: &mut dyn ServerHost,
         event: &mut PlayerContainerCloseEvent<'_>,
     ) {
-        eprintln!(
-            "MISTBRN event=spike_menu state=closed menu={} player={}",
-            event.menu, event.player
-        );
+        self.persuasion().closed(event.player);
         self.controls().menu_closed(event.player);
     }
 
+    /// Who a player is about to trade with (the menu opens right after, in the same click).
     fn entity_interact(
         &self,
         side: HostSide<'_>,
         event: &mut EntityInteractEvent<'_>,
     ) -> Option<InteractionResult> {
-        if let HostSide::Server(host) = side {
-            eprintln!(
-                "MISTBRN event=spike_interact entity={} kind={} hand={:?} acting={:?}",
-                event.entity,
-                event.kind,
-                event.hand,
-                host.players().acting_player().map(|p| p.uuid())
-            );
+        if let HostSide::Server(host) = side
+            && allomancy_core::is_persuadable(event.kind)
+            && let (Some(player), Ok(entity)) =
+                (host.players().acting_player(), u32::try_from(event.entity))
+        {
+            self.persuasion().clicked(player.uuid(), entity);
         }
         None
-    }
-
-    fn trade_select(&self, _: &mut dyn ServerHost, event: &mut TradeSelectEvent<'_>) {
-        eprintln!(
-            "MISTBRN event=spike_select player={} villager={:?} index={}",
-            event.player, event.villager, event.index
-        );
-    }
-
-    fn player_trade(&self, _: &mut dyn ServerHost, event: &mut PlayerTradeEvent<'_>) {
-        eprintln!(
-            "MISTBRN event=spike_trade player={} entity={}",
-            event.player, event.entity_id
-        );
-    }
-
-    fn trade_with_villager(
-        &self,
-        host: &mut dyn ServerHost,
-        event: &mut TradeWithVillagerEvent<'_>,
-    ) {
-        let acting = host.players().acting_player().map(|p| p.uuid());
-        eprintln!(
-            "MISTBRN event=spike_traded merchant={} kind={} acting={acting:?} cost={:?} special={} demand={} uses={}",
-            event.merchant,
-            event.kind,
-            event.offer.cost_a_count(host),
-            event.offer.special_price_diff,
-            event.offer.demand,
-            event.offer.uses
-        );
     }
 
     fn player_logged_in(&self, host: &mut dyn ServerHost, event: &mut PlayerLoggedInEvent<'_>) {
@@ -516,12 +472,14 @@ impl Hooks for Allomancy {
         }
         self.tin_pewter().clear(event.player, "login");
         self.zinc_brass().clear(event.player, "login");
+        self.persuasion().clear(event.player, "login");
         self.controls().resend(event.player);
     }
 
     fn player_logged_out(&self, host: &mut dyn ServerHost, event: &mut PlayerLoggedOutEvent<'_>) {
         self.tin_pewter().logged_out(host, event.player);
         self.zinc_brass().logged_out(event.player);
+        self.persuasion().logged_out(event.player);
         self.session().logged_out(host, event.player);
         self.controls().logged_out(event.player);
     }
@@ -531,6 +489,7 @@ impl Hooks for Allomancy {
         self.powers().died(event.player);
         self.tin_pewter().clear(event.player, "death");
         self.zinc_brass().clear(event.player, "death");
+        self.persuasion().clear(event.player, "death");
         self.session().died(host, event.player);
     }
 
@@ -540,6 +499,7 @@ impl Hooks for Allomancy {
         }
         self.tin_pewter().clear(event.player, "respawn");
         self.zinc_brass().clear(event.player, "respawn");
+        self.persuasion().clear(event.player, "respawn");
         self.controls().resend(event.player);
     }
 
@@ -720,6 +680,12 @@ fn anchor_evidence(bit: u8) -> allomancy_core::EventKind {
 }
 
 impl Allomancy {
+    fn persuasion(&self) -> MutexGuard<'_, persuasion::Persuasion> {
+        self.persuasion
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn zinc_brass(&self) -> MutexGuard<'_, zinc_brass::ZincBrassPowers> {
         self.zinc_brass
             .lock()

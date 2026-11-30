@@ -1,139 +1,103 @@
 # shellcheck shell=bash
-# P8 persuasion scenarios, sourced by native-test.sh. ps0 is a spike: it fails when it could not
-# measure something; what it measured (ps0-*.json, the log, the captures) has to be read.
+# P8 persuasion scenarios (brass's discount), sourced by native-test.sh.
 # shellcheck disable=SC2154
 
-PS_OFFER='{buy:{id:"minecraft:emerald",count:20},sell:{id:"minecraft:book",count:1},maxUses:64,uses:0,priceMultiplier:0.05f,specialPrice:0,demand:DEMAND,xp:1,rewardExp:1b}'
+# ps_offer DEMAND: 20 emeralds for a book. PS_SELL: 4 books for an emerald (never discounted).
+ps_offer() { echo "{buy:{id:\"minecraft:emerald\",count:20},sell:{id:\"minecraft:book\",count:1},maxUses:64,uses:0,priceMultiplier:0.05f,specialPrice:0,demand:$1,xp:0,rewardExp:0b}"; }
+PS_SELL='{buy:{id:"minecraft:book",count:4},sell:{id:"minecraft:emerald",count:1},maxUses:64,uses:0,priceMultiplier:0.05f,specialPrice:0,demand:0,xp:0,rewardExp:0b}'
+PS_JOB=',VillagerData:{profession:"minecraft:librarian",level:2,type:"minecraft:plains"}'
 
-# ps_try LABEL COMMAND...: a game control call that must work; its answer goes to ps0-LABEL.json.
+# ps_try LABEL COMMAND...: a game control call that must work; its answer goes to LABEL.json.
 ps_try() {
   local label="$1"; shift
-  if ctl "$@" > "$dir/ps0-$label.json"; then return 0; fi
+  if ctl "$@" > "$dir/$scenario-$label.json"; then return 0; fi
   k_fail "$label: ctl $* did not work"; return 1
 }
-# ps_nbt LABEL TAG: the offers on the entity; an answer about them, or their absence, must have come.
-ps_nbt() {
-  ps_try "$1" command "data get entity @e[tag=$2,limit=1] Offers" || true
-  grep -aEq 'following entity data|Found no elements matching' "$dir/ps0-$1.json" ||
-    k_fail "$1: no answer about the offers: $(head -c 200 "$dir/ps0-$1.json")"
-}
-
-# ps_lines REGEX: how many lines of the running launch match.
 ps_lines() { grep -aEc -- "$1" "$sockdir/l$launch_no.log" || true; }
-
-# ps_id KIND LABEL: the id of the only such entity in reach, in $id.
-ps_id() {
-  ps_try "entities-$2" entities 8 "$1" || true
-  # Exactly one: the id clicked and the tagged entity read are then the same.
-  id="$(jq -r '[.entities[]? | select(.id | type == "number") | .id] | if length == 1 then .[0] else empty end' "$dir/ps0-entities-$2.json")"
-  if [[ -n "$id" ]]; then k_ok "$2 id=$id"; else k_fail "$2: not exactly one $1 in reach"; fi
-}
-
-# ps_open LABEL / ps_close: the trade window must really open and close (the mod's own hooks say so).
-ps_open() {
-  local before; before="$(ps_lines 'event=spike_menu state=open menu=minecraft:merchant')"
-  ctl command "give @s minecraft:emerald 64" >/dev/null  # no purchase runs short
-  ps_try "$1-open" interact-entity "$id" || true
-  ctl wait 5 >/dev/null
-  ps_try "$1-menu" menu || true
-  if (( $(ps_lines 'event=spike_menu state=open menu=minecraft:merchant') > before )); then k_ok "$1 opened"
-  else k_fail "$1: the trade did not open"; fi
-}
-ps_close() {
-  local before; before="$(ps_lines 'event=spike_menu state=closed')"
-  ctl close >/dev/null || true
-  ctl wait 10 >/dev/null
-  if (( $(ps_lines 'event=spike_menu state=closed') > before )); then k_ok "$1 closed"
-  else k_fail "$1: the trade did not close"; fi
-}
-
-# ps_write LABEL PERCENT: written in this merchant's offers, whether its trade is open or not.
-ps_write() {
-  wrote="$(ps_lines "event=spike_write entity=$id .*ok=true")"
-  ps_try "$1-order" command "mistbrn-test persuade $2" || true
-  ctl wait 5 >/dev/null
-  if (( $(ps_lines "event=spike_write entity=$id .*ok=true") > wrote )); then k_ok "$1 written"
-  else k_fail "$1: nothing written"; fi
-}
-
-# ps_mem LABEL [SPECIAL]: a fresh reading of the first offer in the game's memory (not its NBT);
-# with SPECIAL, its special price must be that one.
-ps_mem() {
-  local before now line
-  before="$(ps_lines "event=spike_read entity=$id ")"
-  ps_try "$1-read-order" command "mistbrn-test persuade 1000" || true
-  ctl wait 5 >/dev/null
-  now="$(ps_lines "event=spike_read entity=$id ")"
-  line="$({ grep -aE "event=spike_read entity=$id " "$sockdir/l$launch_no.log" || true; } | tail -1)"
-  echo "MEMORY $1 $line" | tee -a "$dir/report.txt"
-  (( now > before )) || { k_fail "$1: no fresh reading of the offers"; return 0; }
-  [[ "$line" =~ special=(-?[0-9]+) ]] || { k_fail "$1: no offer in '$line'"; return 0; }
-  if [[ -n "${2:-}" && "${BASH_REMATCH[1]}" != "$2" ]]; then k_fail "$1: special ${BASH_REMATCH[1]}, expected $2"; fi
-}
-
-# ps_count ITEM: how many the player has; an unreadable inventory ends the run.
 ps_count() { ctl inventory | jq -er --arg i "minecraft:$1" '.counts | if type == "object" then .[$i] // 0 else error("no counts") end'; }
 
-# ps_pay LABEL: with the trade open, clicks its first offer (which moves the emeralds in, as
-# Horizon's own lan_e2e.py does it: the result is slot 650); the result must be there.
-# ps_take LABEL TAG: takes one result, reads the offers, closes and reads them again. What it
-# charged, or that it sold nothing, is written down, not judged.
-ps_merchant_open() {
-  ps_try "$1-screen" screen || true
-  if jq -e '.station == "Merchant"' "$dir/ps0-$1-screen.json" >/dev/null; then k_ok "$1: trade on screen"
-  else k_fail "$1: no trade on screen"; fi
+# ps_seen LABEL REGEX: the running launch's log has it.
+ps_seen() {
+  if (( $(ps_lines "$2") > 0 )); then k_ok "$1"; else k_fail "$1: no line matches '$2'"; fi
 }
-ps_slots() { jq -c '[.slots[]? | select(.slot >= 600 and .stack != null) | [.slot, .stack.item, .stack.count]]' "$dir/ps0-$1.json"; }
-ps_pay() {
-  emeralds="$(ps_count emerald)"; books="$(ps_count book)"
-  ctl click-gui -1 28 >/dev/null || k_fail "$1: the offer could not be clicked"
-  ctl wait 10 >/dev/null
-  ps_try "$1-paid" menu || true
-  echo "PAID $1 $(ps_slots "$1-paid")" | tee -a "$dir/report.txt"
-  if [[ "$(ps_slots "$1-paid")" == *'[650,"minecraft:book",1]'* ]]; then k_ok "$1: paid, result ready"
-  else k_fail "$1: no result after paying"; fi
-}
-ps_take() {
-  local traded trade now
-  traded="$(ps_lines "event=spike_traded merchant=$id ")"; trade="$(ps_lines "event=spike_trade player=[0-9]+ entity=$id\$")"
-  ps_try "$1-before-take" menu || true
-  p5_screenshot "ps0-$1-before-take"
-  echo "BEFORE_TAKE $1 $(ps_slots "$1-before-take")" | tee -a "$dir/report.txt"
-  ctl click-slot 650 >/dev/null || k_fail "$1: the result slot could not be clicked"
-  ctl wait 5 >/dev/null
-  ps_try "$1-taken" menu || true
-  echo "TAKEN $1 $(ps_slots "$1-taken")" | tee -a "$dir/report.txt"
-  ps_nbt "$1-taken-nbt" "$2"
-  echo "HOOKS $1 trade_with_villager=$(( $(ps_lines "event=spike_traded merchant=$id ") - traded )) player_trade=$(( $(ps_lines "event=spike_trade player=[0-9]+ entity=$id\$") - trade ))" | tee -a "$dir/report.txt"
-  ps_close "$1"
-  ps_nbt "$1-closed-nbt" "$2"
-  now="$(ps_count book)"; books=$(( now - books )); now="$(ps_count emerald)"; emeralds=$(( emeralds - now ))
-  echo "BOUGHT $1 charged=$emeralds books=$books" | tee -a "$dir/report.txt"
-  # The controls, with nothing written, must sell: without them a silent click proves nothing.
-  if [[ "$1" == *-plain ]] && (( books != 1 || emeralds <= 0 )); then k_fail "$1: the control purchase did not happen"; fi
-}
-ps_buy() { ps_pay "$1"; ps_take "$1" "$2"; }
-# ps_live LABEL TAG PERCENT: the offer is selected and paid for, and only then written.
-ps_live() { ps_open "$1"; ps_pay "$1"; ps_merchant_open "$1-before"; ps_write "$1" "$3"; ps_merchant_open "$1-after"; ps_take "$1" "$2"; }
 
-# ps_has LABEL FILE REGEX: a fixture condition that must hold before it is measured.
-ps_has() {
-  if grep -aEq -- "$3" "$dir/ps0-$2.json"; then k_ok "$1"; else k_fail "$1: $(head -c 300 "$dir/ps0-$2.json")"; fi
+# ps_special LABEL TAG INDEX VALUE: that offer's special price in the entity's data (0: none).
+ps_special() {
+  local value
+  ps_try "$1" command "data get entity @e[tag=$2,limit=1] Offers.Recipes[$3]" || true
+  if ! grep -aq 'following entity data' "$dir/$scenario-$1.json"; then
+    k_fail "$1: no answer about the offer: $(head -c 200 "$dir/$scenario-$1.json")"; return 0
+  fi
+  value="$({ grep -aoE 'specialPrice"?: ?-?[0-9]+' "$dir/$scenario-$1.json" || true; } | head -1 | grep -oE -- '-?[0-9]+$' || true)"
+  if [[ "${value:-0}" == "$4" ]]; then k_ok "$1: special price $4"
+  else k_fail "$1: special price ${value:-0}, expected $4"; fi
 }
-# ps_save LABEL: a save that answered.
-ps_save() { ps_try "$1-save" save || true; }
 
-# ps_merchant KIND TAG NBT: summoned in reach; ps_away TAG: out of the spike's 8 blocks.
-ps_merchant() {
+# ps_seller KIND TAG NBT: summoned in reach, the only one there; its id in $id.
+ps_seller() {
   echo "== $2" | tee -a "$dir/report.txt"
-  ps_try "$2-summon" command "summon minecraft:$1 514.5 100 512.5 {NoAI:1b,PersistenceRequired:1b,Tags:[\"$2\"]$3}" || true
+  ps_try "$2-summon" command "summon minecraft:$1 514.5 100 512.5 {PersistenceRequired:1b,Invulnerable:1b,Tags:[\"$2\"]$3}" || true
+  ctl command "effect give @e[tag=$2] minecraft:slowness 9999 255 true" >/dev/null
   ctl wait 10 >/dev/null
   ps_id "$1" "$2"
 }
-ps_here() { ctl command "tp @e[tag=$1] 514.5 100 512.5" >/dev/null; ctl wait 10 >/dev/null; }
+ps_id() {
+  ps_try "entities-$2" entities 8 "$1" || true
+  id="$(jq -r '[.entities[]? | select(.id | type == "number") | .id] | if length == 1 then .[0] else empty end' "$dir/$scenario-entities-$2.json")"
+  if [[ -n "$id" ]]; then k_ok "$2 id=$id"; else k_fail "$2: not exactly one $1 in reach"; fi
+}
 ps_away() { ctl command "tp @e[tag=$1] 535.5 100 512.5" >/dev/null; ctl wait 10 >/dev/null; }
 
-# ps_relaunch: the same world with the test commands, the player back in front of the box.
+# ps_station: whether a trade is on the screen.
+ps_station() { ctl screen | jq -e '.station == "Merchant"' >/dev/null; }
+ps_open() {
+  ctl command "give @s minecraft:emerald 64" >/dev/null
+  ps_try "$1-open" interact-entity "$id" || true
+  ctl wait 10 >/dev/null
+  if ps_station; then k_ok "$1: trade open"; else k_fail "$1: no trade on the screen"; fi
+}
+ps_close() {
+  ctl close >/dev/null || true
+  ctl wait 10 >/dev/null
+  if ps_station; then k_fail "$1: the trade is still open"; fi
+}
+
+# ps_buy LABEL PRICE: with the trade open, selects its first offer and takes one book; it must
+# have cost PRICE emeralds. The trade stays open.
+ps_buy() {
+  local emeralds books
+  emeralds="$(ps_count emerald)"; books="$(ps_count book)"
+  ctl click-gui -1 28 >/dev/null || k_fail "$1: the offer could not be clicked"
+  ctl wait 10 >/dev/null
+  p5_screenshot "$scenario-$1"
+  ctl click-slot 650 >/dev/null || k_fail "$1: the result could not be taken"
+  ctl wait 5 >/dev/null
+  ctl click-slot 35 >/dev/null || k_fail "$1: the book could not be put away"
+  ctl wait 5 >/dev/null
+  # What the payment slot still holds goes back to the inventory.
+  ctl click-slot 600 shift >/dev/null || true
+  ctl wait 5 >/dev/null
+  books=$(( $(ps_count book) - books )); emeralds=$(( emeralds - $(ps_count emerald) ))
+  if (( books == 1 && emeralds == $2 )); then k_ok "$1: a book for $emeralds emeralds"
+  else k_fail "$1: $books books for $emeralds emeralds, expected 1 for $2"; fi
+}
+
+# ps_light LABEL: the real key lights brass looking at the seller, and it is persuaded.
+ps_light() {
+  ctl command "mistbrn-test credit brass 30000" >/dev/null || true
+  ctl look-at 514.5 101.2 512.5 >/dev/null
+  k_key x 10
+  ps_seen "$1: persuaded" "event=persuade entity=$id "
+}
+ps_dark() { k_key x 10; }
+
+ps_setup() {
+  p8_zb
+  ctl command "difficulty peaceful" >/dev/null
+  ctl command "time set noon" >/dev/null
+}
+
+# ps_relaunch: the same world with the test commands, the player back in front of the seller.
 ps_relaunch() {
   launch MISTBRN_TEST_SCENARIO=p4
   ctl wait-for loaded --timeout 120 >/dev/null
@@ -143,103 +107,185 @@ ps_relaunch() {
 }
 
 ps_scenario() {
-  local id="" wrote=0 emeralds=0 books=0 kind tag uuid offers data
-  data=',VillagerData:{profession:"minecraft:librarian",level:2,type:"minecraft:plains"}'
-  offers=",Offers:{Recipes:[${PS_OFFER/DEMAND/0}]}"
-  p4_fixture
-  ctl command "gamemode survival" >/dev/null
-  ctl command "effect give @s minecraft:resistance 9999 4 true" >/dev/null
-  ps_try uuid command "data get entity @s UUID" || true
-  uuid="$(grep -aom1 '\[I;[^]]*\]' "$dir/ps0-uuid.json" || true)"
-  [[ -n "$uuid" ]] || k_fail "no player UUID"
-
-  for kind in villager wandering_trader; do
-    tag="$kind"
-    if [[ "$kind" == villager ]]; then ps_merchant "$kind" "$tag" "$data$offers"
-    else ps_merchant "$kind" "$tag" "$offers"; fi
-    ps_nbt "$tag-before-nbt" "$tag"
-    ps_open "$tag-plain"; ps_buy "$tag-plain" "$tag"
-    # Written closed, then opened and bought.
-    ps_write "$tag-written" 50
-    ps_nbt "$tag-written-nbt" "$tag"; ps_mem "$tag-written-shut" -10
-    ps_open "$tag-written"; ps_mem "$tag-written-opened"; ps_buy "$tag-written" "$tag"
-    # Opened, then written with the window open and bought.
-    ps_write "$tag-undone" 0
-    ps_live "$tag-live" "$tag" 80
-    ps_open "$tag-reopened"; ps_nbt "$tag-reopened-nbt" "$tag"; ps_close "$tag-reopened"
-    # What closing alone does: written with the trade open, read, closed without buying, read.
-    ps_write "$tag-shut-zero" 0
-    ps_open "$tag-shut"; ps_write "$tag-shut" 50; ps_merchant_open "$tag-shut-written"
-    ps_nbt "$tag-shut-before-nbt" "$tag"; ps_mem "$tag-shut-before" -10
-    ps_close "$tag-shut"; ps_mem "$tag-shut-closed"; ps_nbt "$tag-shut-closed-nbt" "$tag"
-    # Put back to nothing, then left with a discount for the first cut.
-    ps_write "$tag-zero" 0
-    ps_nbt "$tag-zero-nbt" "$tag"
-    ps_write "$tag-left" 50
-    ps_nbt "$tag-left-nbt" "$tag"
-    ps_away "$tag"
-  done
-
-  # The player's own reputation (100) and the offer's own demand.
-  ps_merchant villager reputed "$data$offers,Gossips:[{Type:\"major_positive\",Value:20,Target:$uuid}]"
-  ps_try reputed-gossips command "data get entity @e[tag=reputed,limit=1] Gossips" || true
-  ps_has "the villager holds the player's reputation" reputed-gossips "major_positive.*20|20.*major_positive"
-  if grep -aFq -- "$uuid" "$dir/ps0-reputed-gossips.json"; then k_ok "that reputation is the player's"; else k_fail "reputation of someone else"; fi
-  ps_open reputed-plain; ps_nbt reputed-plain-nbt reputed; ps_buy reputed-plain reputed
-  ps_write reputed-written 50
-  ps_open reputed-written; ps_mem reputed-written-opened; ps_nbt reputed-written-nbt reputed; ps_buy reputed-written reputed
-  ps_live reputed-live reputed 50
-  ps_away reputed
-  ps_merchant villager demanded "$data,Offers:{Recipes:[${PS_OFFER/DEMAND/10}]}"
-  ps_nbt demanded-before-nbt demanded
-  ps_has "the offer has demand 10" demanded-before-nbt "demand: ?10"
-  ps_open demanded-plain; ps_buy demanded-plain demanded
-  ps_write demanded-written 50
-  ps_open demanded-written; ps_mem demanded-written-opened; ps_buy demanded-written demanded
-  ps_live demanded-live demanded 50
-  ps_away demanded
-
-  # Offers not rolled before the first trade: an order with the window shut writes nothing.
-  ps_merchant villager unrolled "$data"
-  wrote="$(ps_lines 'event=spike_write')"
-  ps_try unrolled-order command "mistbrn-test persuade 50" || true
-  ctl wait 5 >/dev/null
-  (( $(ps_lines "event=spike_asked entity=$id offers=Some\\(0\\)") > 0 )) || k_fail "unrolled: the order did not read an empty offer list"
-  echo "unrolled: $(( $(ps_lines 'event=spike_write') - wrote )) offers written before the first trade" | tee -a "$dir/report.txt"
-  ps_open unrolled; ps_write unrolled 50
-  ps_nbt unrolled-nbt unrolled
-  p5_screenshot ps0-unrolled; ps_close unrolled
-  ps_away unrolled
-
-  # First cut: both merchants saved with a discount, no trade open.
-  for tag in villager wandering_trader; do
-    ps_here "$tag"
-  done
-  ctl command "tp @e[tag=villager] 514.5 100 510.5" >/dev/null; ctl wait 10 >/dev/null
-  for tag in villager wandering_trader; do ps_nbt "$tag-cut1-before-nbt" "$tag"; done
-  for tag in villager wandering_trader; do ps_id "$tag" "$tag-cut1-before"; ps_mem "$tag-cut1-before" -10; done
-  ps_save cut1; kill_game
-  ps_relaunch
-  for tag in villager wandering_trader; do ps_id "$tag" "$tag-cut1-loaded"; ps_mem "$tag-cut1-loaded"; ps_nbt "$tag-cut1-loaded-nbt" "$tag"; done
-  for tag in villager wandering_trader; do ps_away "$tag"; done
-  for tag in villager wandering_trader; do
-    ps_nbt "$tag-cut1-nbt" "$tag"
-    ps_here "$tag"; ps_id "$tag" "$tag-cut1"
-    ps_open "$tag-cut1"; ps_buy "$tag-cut1" "$tag"
-    ps_away "$tag"
-  done
-  # Second and third cut: saved and killed with the trade open and a discount written in it.
-  for tag in villager wandering_trader; do
-    ps_here "$tag"; ps_id "$tag" "$tag-cut2"
-    ps_write "$tag-cut2-zero" 0
-    ps_open "$tag-cut2"; ps_write "$tag-cut2" 50; ps_merchant_open "$tag-cut2-written"
-    ps_nbt "$tag-cut2-before-nbt" "$tag"; ps_mem "$tag-cut2-before" -10
-    ps_save "$tag-cut2"; kill_game
-    ps_relaunch
-    ps_nbt "$tag-cut2-nbt" "$tag"
-    ps_id "$tag" "$tag-cut2-back"; ps_mem "$tag-cut2-loaded"
-    ps_open "$tag-cut2-back"; ps_buy "$tag-cut2-back" "$tag"
-    ps_away "$tag"
-  done
-  quit_game
+  local id="" uuid kind tag data code before after
+  case "$scenario" in
+    ps1)  # the innate discount on a villager: only with the trade open, with the reputation and
+          # the demand kept, never on what is not paid with emeralds; every way it ends
+      ps_setup
+      ps_seller villager v "$PS_JOB,NoAI:1b,Offers:{Recipes:[$(ps_offer 0),$PS_SELL]}"
+      ps_open plain; ps_buy plain 20; ps_close plain
+      ps_light lit
+      # Looking at a wall with brass still lit starts the countdown too.
+      ctl look -90 -60 >/dev/null; ctl wait 130 >/dev/null
+      ps_seen "looked away: ended" "event=persuade_end entity=$id reason=time"
+      ctl wait 210 >/dev/null; ps_dark; ps_light lit-again
+      ps_special lit-shut v 0 0
+      ps_open lit; ps_special lit-open v 0 -2; ps_special lit-sell v 1 0
+      ps_buy lit 18; ps_close lit
+      ps_special lit-closed v 0 0
+      ps_seen "put back on closing" "event=price_back entity=$id index=0 special=0 ok=true"
+      # Put out with the trade open: the discount ends 100 ticks later, in the open trade too.
+      ps_open off; ps_special off-open v 0 -2
+      ctl command "mistbrn-test off" >/dev/null; ctl wait 50 >/dev/null
+      ps_special off-50 v 0 -2
+      ctl wait 80 >/dev/null
+      ps_special off-130 v 0 0
+      ps_buy off 20; ps_close off
+      ps_seen "ended by time" "event=persuade_end entity=$id reason=time"
+      # Immune for 200 ticks, then persuaded again.
+      before="$(ps_lines "event=persuade entity=$id ")"
+      ctl look-at 514.5 101.2 512.5 >/dev/null; k_key x 10
+      after="$(ps_lines "event=persuade entity=$id ")"
+      if (( after == before )); then k_ok "immune right after"; else k_fail "persuaded while immune"; fi
+      ctl wait 260 >/dev/null
+      data="$({ grep -aE "event=persuade_end entity=$id reason=time" "$sockdir/l$launch_no.log" || true; } | tail -1 | tr ' ' '\n' | sed -n 's/^tick=//p')"
+      code="$({ grep -aE "event=persuade entity=$id " "$sockdir/l$launch_no.log" || true; } | tail -1 | tr ' ' '\n' | sed -n 's/^tick=//p')"
+      if [[ "$data" =~ ^[0-9]+$ && "$code" =~ ^[0-9]+$ ]] && (( code - data >= 199 && code - data <= 203 )); then
+        k_ok "immune for $(( code - data )) ticks"
+      else k_fail "persuaded at tick '$code' after the end at '$data', expected 200 later"; fi
+      after="$(ps_lines "event=persuade entity=$id ")"
+      if (( after == before + 1 )); then k_ok "persuaded again once the immunity ran out"
+      else k_fail "$(( after - before )) persuasions after the immunity"; fi
+      ps_dark; ps_away v
+      ps_try uuid command "data get entity @s UUID" || true
+      uuid="$(grep -aom1 '\[I;[^]]*\]' "$dir/$scenario-uuid.json" || true)"
+      [[ -n "$uuid" ]] || k_fail "no player UUID"
+      ps_seller villager r "$PS_JOB,NoAI:1b,Offers:{Recipes:[$(ps_offer 0)]},Gossips:[{Type:\"major_positive\",Value:20,Target:$uuid}]"
+      ps_light reputed
+      ps_open reputed; ps_special reputed-open r 0 -6; ps_buy reputed 14; ps_close reputed
+      ps_special reputed-closed r 0 -5
+      ps_dark; ps_away r
+      ps_seller villager d "$PS_JOB,NoAI:1b,Offers:{Recipes:[$(ps_offer 10)]}"
+      ps_light demanded
+      ps_open demanded; ps_special demanded-open d 0 -3; ps_buy demanded 27; ps_close demanded
+      ps_special demanded-closed d 0 0
+      ps_dark; ps_away d
+      # Death with the trade open.
+      ps_seller villager k "$PS_JOB,NoAI:1b,Offers:{Recipes:[$(ps_offer 0)]}"
+      ps_light dying
+      ps_open dying; ps_special dying-open k 0 -2
+      ctl command "kill @s" >/dev/null; ctl wait 20 >/dev/null; ctl respawn >/dev/null; ctl wait 40 >/dev/null
+      ps_seen "ended by death" "event=persuade_end entity=$id reason=death"
+      ctl command "tp @s 512.5 100 512.5" >/dev/null; ctl wait 20 >/dev/null
+      ps_special dying-closed k 0 0
+      ps_away k
+      # A real portal to the End under the player, with the trade open.
+      ps_seller villager e "$PS_JOB,NoAI:1b,Offers:{Recipes:[$(ps_offer 0)]}"
+      ps_light crossing
+      ps_open crossing; ps_special crossing-open e 0 -2
+      ctl command "forceload add 512 512" >/dev/null
+      ctl command "setblock 512 100 512 minecraft:end_portal" >/dev/null
+      ctl wait 60 >/dev/null
+      ctl wait-for loaded --timeout 120 >/dev/null; ctl wait 40 >/dev/null
+      ctl state > "$dir/$scenario-end.json"
+      if grep -aq 'minecraft:the_end' "$dir/$scenario-end.json"; then k_ok "in the End"; else k_fail "did not reach the End"; fi
+      ps_seen "ended by the crossing" "event=persuade_end entity=$id reason=dimension"
+      ps_seen "put back after the crossing" "event=price_back entity=$id index=0 special=0 ok=true"
+      ps_special crossed e 0 0
+      quit_game ;;
+    ps2)  # the nodes: 77 bought with the keyboard alone, 78 and 79; the flare; the cap; the map
+      ps_setup
+      p8_zb_xp 12000
+      ctl command "mistbrn-test inject select_zinc_brass" >/dev/null; ctl wait 10 >/dev/null
+      p8_buy 77 1
+      for code in 72 74; do p8_buy "$code" 1; done
+      book_quiet
+      book_open ps2-open
+      for _ in $(seq 70); do
+        ctl key tab tap >/dev/null; ctl wait 4 >/dev/null
+        grep -a 'MISTBRN event=book_key ' "$sockdir/l$launch_no.log" | tail -1 | grep -q 'focus=node\.77 ' && break
+      done
+      book_shot ps2-focus-77
+      ctl key enter tap >/dev/null; ctl wait 10 >/dev/null
+      book_shot ps2-bought-77
+      k_key esc 10
+      ps_seller villager v "$PS_JOB,NoAI:1b,Offers:{Recipes:[$(ps_offer 0)]}"
+      ps_light lit
+      ps_open p30; ps_buy p30 14; ps_close p30
+      k_key r 10
+      ps_open p40; ps_buy p40 12; ps_close p40
+      k_key r 10
+      p8_buy 78 1
+      ps_open p50; ps_buy p50 10; ps_close p50
+      p8_buy 78 2
+      ps_open p70; ps_buy p70 6; ps_close p70
+      k_key r 10
+      ps_open p80; ps_buy p80 4; ps_close p80
+      k_key r 10
+      # 79: 60 ticks more once put out.
+      p8_buy 79 1
+      ps_open long; ctl command "mistbrn-test off" >/dev/null
+      ctl wait 120 >/dev/null; ps_special long-120 v 0 -14
+      ctl wait 80 >/dev/null; ps_special long-200 v 0 0
+      ps_close long
+      book_open ps2-after
+      p8_map_shots ps2-after
+      k_key esc 10
+      ctl save >/dev/null; quit_game
+      report; quit_game
+      expect_log 1 'MISTBRN event=purchase node=persuasion rank=1 result=MissingRequirement'
+      expect_log 1 'MISTBRN event=purchase node=persuasion rank=1 result=ok'
+      expect_log 1 'MISTBRN event=book_key key=Activate repeat=false focus=node\.77 '
+      expect 2 report state=active nodes=72:1,74:1,77:1,78:2,79:1 ;;
+    ps3)  # a wandering trader: the discount, and nothing left after closing
+      ps_setup
+      ps_seller wandering_trader w ",NoAI:1b,Offers:{Recipes:[$(ps_offer 0),$PS_SELL]}"
+      ps_open plain; ps_buy plain 20; ps_close plain
+      ps_light lit
+      ps_open lit; ps_special lit-open w 0 -2; ps_special lit-sell w 1 0
+      ps_buy lit 18; ps_close lit
+      ps_special lit-closed w 0 0
+      ps_dark; ctl wait 130 >/dev/null
+      ps_open dark; ps_buy dark 20; ps_close dark
+      quit_game ;;
+    ps4)  # cut (and quit) with the discount written and saved: the next trade charges the full price
+      ps_setup
+      for kind in villager wandering_trader; do
+        tag="cut_$kind"; data=""; [[ "$kind" == villager ]] && data="$PS_JOB"
+        ps_seller "$kind" "$tag" "$data,NoAI:1b,Offers:{Recipes:[$(ps_offer 0)]}"
+        ps_light "$tag"
+        ps_open "$tag"; ps_special "$tag-open" "$tag" 0 -2
+        ps_try "$tag-save" save || true
+        kill_game; ps_relaunch
+        ps_special "$tag-loaded" "$tag" 0 -2
+        ps_id "$kind" "$tag-back"
+        ps_open "$tag-back"; ps_special "$tag-back" "$tag" 0 0; ps_buy "$tag-back" 20; ps_close "$tag-back"
+        # Again, leaving the game by its own menu with the trade open.
+        ps_light "$tag-quit"
+        ps_open "$tag-quit"; ps_special "$tag-quit" "$tag" 0 -2
+        quit_game; ps_relaunch
+        # Written down only: the server stops without another pass, so the save may keep it; what
+        # must hold is what the next trade charges.
+        ps_try "$tag-quit-loaded" command "data get entity @e[tag=$tag,limit=1] Offers.Recipes[0]" || true
+        echo "QUIT_LOADED $tag $(grep -aoE 'specialPrice"?: ?-?[0-9]+' "$dir/$scenario-$tag-quit-loaded.json" || echo none)" | tee -a "$dir/report.txt"
+        ps_id "$kind" "$tag-quit-back"
+        ps_open "$tag-quit-back"; ps_special "$tag-quit-back" "$tag" 0 0; ps_buy "$tag-quit-back" 20; ps_close "$tag-quit-back"
+        ps_away "$tag"
+      done
+      quit_game ;;
+    ps5)  # sellers that move and think; offers not rolled before the trade; several purchases in
+          # one click
+      ps_setup
+      ps_seller villager ai "$PS_JOB,Offers:{Recipes:[$(ps_offer 0)]}"
+      ps_light ai
+      ps_open ai; ps_special ai-open ai 0 -2; ps_buy ai 18
+      # A shift click on the result buys until the 64 emeralds run out: three times 18.
+      before="$(ps_count emerald)"; after="$(ps_count book)"
+      ctl click-gui -1 28 >/dev/null; ctl wait 10 >/dev/null
+      p5_screenshot ps5-several
+      ctl click-slot 650 shift >/dev/null; ctl wait 10 >/dev/null
+      ctl click-slot 600 shift >/dev/null || true; ctl wait 5 >/dev/null
+      before=$(( before - $(ps_count emerald) )); after=$(( $(ps_count book) - after ))
+      if (( after > 1 && before == 18 * after )); then k_ok "$after books for $before emeralds"
+      else k_fail "$after books for $before emeralds at once"; fi
+      ps_close ai; ps_special ai-closed ai 0 0
+      ps_dark; ps_away ai
+      ps_seller villager fresh "$PS_JOB,NoAI:1b"
+      ps_light fresh
+      ps_open fresh; p5_screenshot ps5-fresh
+      ps_seen "a rolled offer was discounted" "event=price entity=$id index=[0-9]+ own=0 special=-[0-9]+ percent=10 ok=true"
+      ps_close fresh
+      quit_game ;;
+    *) return 1 ;;
+  esac
 }

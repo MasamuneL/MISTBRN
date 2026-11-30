@@ -24,7 +24,7 @@ use allomancy_core::{
     BurnState, CATALOG, EMOTION_PAIR_TICKS, EVIDENCE_BOTH, EVIDENCE_PROVOKED_NEUTRAL,
     EVIDENCE_SOOTHED_CHASER, EventKind, Influence, Metal, PRACTICE_ALLY, PRACTICE_PROVOKE,
     PRACTICE_SOOTHE, PROVOKE_NEAR, RESEARCH_EMOTION, SELECTIVE_RADIUS, SOOTHE_PRACTICE, ZB_AFTER,
-    ZincBrass, is_boss, is_compatible, is_hostile, is_neutral,
+    ZincBrass, is_boss, is_compatible, is_hostile, is_neutral, is_persuadable,
 };
 use mod_api::{
     ActiveEffect, ClipBlock, ClipFluid, EffectKey, EntityRef, Host, HurtSource, LevelRef,
@@ -162,7 +162,7 @@ pub(crate) struct ZincBrassPowers {
     observations: Vec<(u128, EventKind)>,
 }
 
-fn lit(burn: BurnState) -> Option<bool> {
+pub(crate) fn lit(burn: BurnState) -> Option<bool> {
     match burn {
         BurnState::Off => None,
         BurnState::Burning => Some(false),
@@ -185,11 +185,11 @@ fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 
-fn kind(host: &dyn Host, entity: EntityRef) -> String {
+pub(crate) fn kind(host: &dyn Host, entity: EntityRef) -> String {
     entity.kind(host).map(|k| k.id(host)).unwrap_or_default()
 }
 
-fn alive(host: &dyn Host, entity: EntityRef) -> bool {
+pub(crate) fn alive(host: &dyn Host, entity: EntityRef) -> bool {
     host.living(entity)
         .and_then(|l| l.alive(host))
         .unwrap_or(false)
@@ -224,7 +224,12 @@ fn ally_of(host: &mut dyn ServerHost, entity: EntityRef, owner: u128) -> bool {
 }
 
 /// The first living creature along the view within `range`, before the first block.
-fn gaze(host: &dyn Host, level: LevelRef, body: EntityRef, range: f64) -> Option<EntityRef> {
+pub(crate) fn gaze(
+    host: &dyn Host,
+    level: LevelRef,
+    body: EntityRef,
+    range: f64,
+) -> Option<EntityRef> {
     let eye = body.eye_position(host)?;
     let look = body.view_vector(host)?;
     let end = [
@@ -244,7 +249,7 @@ fn gaze(host: &dyn Host, level: LevelRef, body: EntityRef, range: f64) -> Option
         .find(|&entity| alive(host, entity))
 }
 
-fn near(host: &dyn Host, level: LevelRef, at: [f64; 3], radius: f64) -> Vec<EntityRef> {
+pub(crate) fn near(host: &dyn Host, level: LevelRef, at: [f64; 3], radius: f64) -> Vec<EntityRef> {
     let low = at.map(|v| v - radius);
     let high = at.map(|v| v + radius);
     level.entities_in(host, low, high).unwrap_or_default()
@@ -591,6 +596,10 @@ impl ZincBrassPowers {
         }
         let read: &dyn Host = host;
         let target_kind = kind(read, target);
+        // Brass persuades those (`persuasion`); it does not soothe them.
+        if !zinc && is_persuadable(&target_kind) {
+            return false;
+        }
         // Another player's wolf is nobody's to rouse or calm (its owner gives it courage).
         let owned = target_kind == "minecraft:wolf"
             && read.living(target).and_then(|l| l.owner(read)).is_some();

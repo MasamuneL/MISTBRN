@@ -162,7 +162,7 @@ p8_map_shots() {
   for _ in 1 2 3; do p8_drag "$x" "$y" -60; done
   book_shot "$1-down"; p8_shown "$1-down" 67 80
   p8_drag "$x" "$y" 60
-  ctl scroll-at "$x" "$y" -3 >/dev/null; book_shot "$1-all"; p8_shown "$1-all" 27 64 65 66 67 68 72 73 74 75 76 80
+  ctl scroll-at "$x" "$y" -3 >/dev/null; book_shot "$1-all"; p8_shown "$1-all" 27 64 65 66 67 68 72 73 74 75 76 77 78 79 80
   ctl scroll-at "$x" "$y" 3 >/dev/null; p8_drag "$x" "$y" 60
 }
 
@@ -815,7 +815,7 @@ SCRIPT
       ctl key enter tap >/dev/null; ctl wait 10 >/dev/null
       book_shot zb7-bought-64
       k_key esc 10
-      for code in 65 66 67 68 72 73 74 75 76 80 1 27; do p8_buy "$code" 1; done
+      for code in 65 66 67 68 72 73 74 75 76 77 78 79 80 1 27; do p8_buy "$code" 1; done
       book_open zb7-after-open
       p8_map_shots zb7-after
       k_key esc 10
@@ -831,7 +831,7 @@ SCRIPT
           END { exit !(asked == 1 && bought == 1 && !bad) }' "$(log 1)"; then k_ok "Enter alone bought 64, once"
       else k_fail "64 was not bought once, by Enter alone"; fi
       expect 2 report state=active \
-        nodes=1:1,27:1,64:1,65:1,66:1,67:1,68:1,72:1,73:1,74:1,75:1,76:1,80:1 ;;
+        nodes=1:1,27:1,64:1,65:1,66:1,67:1,68:1,72:1,73:1,74:1,75:1,76:1,77:1,78:1,79:1,80:1 ;;
     zb8)  # the real keys light, flare and put out zinc and brass; flaring reaches 24 blocks; the
          # Wither is cut at 40 ticks by each metal
       local metal boss start end

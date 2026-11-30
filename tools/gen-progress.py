@@ -20,6 +20,7 @@ STEEL_MID = color("747C86")
 STEEL_HIGH = color("D8DDE4")
 BRASS_LOW, BRASS_MID, BRASS_HIGH = map(color, ("756039", "B59654", "F0DC9C"))
 COPPER_LOW, COPPER_MID, COPPER_HIGH = map(color, ("794C38", "B77658", "E1A17D"))
+EMERALD_HIGH, EMERALD_MID, EMERALD_LOW = map(color, ("A6E8B4", "4FA86A", "2E6B48"))
 WELL = color("16191F", 0xF0)
 TRANSPARENT = (0, 0, 0, 0)
 PANEL_BODY = color("181A20", 0xE0)
@@ -405,7 +406,7 @@ ICONS_P8_ROW3 = (
 
 
 # P8, rows four and five (y = 96 and 112): zinc and brass in catalog order (64, 65, 66, 67, 68,
-# 72, 73, 74, 75, 76, 80) and the general bridge 27. Zinc is drawn in steel, brass in brass.
+# 72, 73, 74, 75, 76, 77, 78, 79, 80) and the general bridge 27. Zinc is drawn in steel, brass in brass.
 ICONS_P8_ZB = (
     (  # Far riot: a short steel arrow aimed at a jagged spark.
         "............",
@@ -547,6 +548,48 @@ ICONS_P8_ZB = (
         "............",
         "............",
     ),
+    (  # Persuasion: a brass wave reaching an emerald.
+        "............",
+        ".......gg...",
+        "......geef..",
+        "bb...ggeeff.",
+        "..bb.geegff.",
+        "ss...geegff.",
+        "..ss.geegff.",
+        "kk...geegff.",
+        "..kk.geeeff.",
+        "......eeff..",
+        ".......ff...",
+        "............",
+    ),
+    (  # Silver tongue: two small emeralds under a thick brass plus.
+        "....bb......",
+        "....bb......",
+        "..bbbbbb....",
+        "..ssssss....",
+        "....ss......",
+        "....ss......",
+        "..gg...gg...",
+        ".geef.geef..",
+        ".geef.geef..",
+        ".geef.geef..",
+        ".geef.geef..",
+        "..ff...ff...",
+    ),
+    (  # Lasting deal: an hourglass beside an emerald.
+        "............",
+        "............",
+        "bbbb...gg...",
+        "b..b..geef..",
+        ".bb..ggeeff.",
+        ".ss..geegff.",
+        ".bb..geegff.",
+        "bssb.geeeff.",
+        "bbbb..eeff..",
+        ".......ff...",
+        "............",
+        "............",
+    ),
     (  # Selective influence: a steel spark above, two groups of calm brass waves below.
         ".....h......",
         "....hmh.....",
@@ -597,6 +640,7 @@ def draw_atlas():
         "h": STEEL_HIGH, "m": STEEL_MID, "l": STEEL_LOW,
         "b": BRASS_HIGH, "s": BRASS_MID, "k": BRASS_LOW,
         "c": COPPER_HIGH, "p": COPPER_MID, "q": COPPER_LOW,
+        "g": EMERALD_HIGH, "e": EMERALD_MID, "f": EMERALD_LOW,
     }
     for index, rows in enumerate(ICONS):
         art(pixels, 16 * index + 2, 26, rows, icon_palette)

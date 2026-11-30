@@ -104,6 +104,9 @@ pub enum NodeEffect {
     /// Retreat: extra distance in blocks, extra speed in percent.
     RetreatBlocks,
     RetreatPercent,
+    /// Persuasion: the discount, in percent (its nodes add up), and extra ticks it lasts.
+    PersuasionPercent,
+    PersuasionTicks,
     /// Extra range of the four external metals (iron, steel, zinc, brass), in blocks (bridge).
     OuterReachBlocks,
 }
@@ -218,6 +221,9 @@ pub const NODE_BRASS_DURATION: u16 = 73;
 pub const NODE_RETREAT: u16 = 74;
 pub const NODE_RETREAT_DISTANCE: u16 = 75;
 pub const NODE_RETREAT_SPEED: u16 = 76;
+pub const NODE_PERSUASION: u16 = 77;
+pub const NODE_PERSUASION_POWER: u16 = 78;
+pub const NODE_PERSUASION_DURATION: u16 = 79;
 pub const NODE_SELECTIVE: u16 = 80;
 pub const RESEARCH_ANCHOR: u16 = 1;
 /// Tin and pewter's research (P8): opens Reflexes.
@@ -595,6 +601,39 @@ pub const CATALOG: Catalog = Catalog {
             ranks: &[rank(1, 20), rank(2, 40)],
             requires: &[Requirement::Node {
                 code: NODE_RETREAT,
+                rank: 1,
+            }],
+        },
+        NodeDef {
+            code: NODE_PERSUASION,
+            key: "persuasion",
+            pool: Pool::Pair(Pair::ZincBrass),
+            effect: NodeEffect::PersuasionPercent,
+            ranks: &[rank(3, 30)],
+            requires: &[Requirement::Node {
+                code: NODE_RETREAT,
+                rank: 1,
+            }],
+        },
+        NodeDef {
+            code: NODE_PERSUASION_POWER,
+            key: "persuasion_power",
+            pool: Pool::Pair(Pair::ZincBrass),
+            effect: NodeEffect::PersuasionPercent,
+            ranks: &[rank(1, 20), rank(2, 40)],
+            requires: &[Requirement::Node {
+                code: NODE_PERSUASION,
+                rank: 1,
+            }],
+        },
+        NodeDef {
+            code: NODE_PERSUASION_DURATION,
+            key: "persuasion_duration",
+            pool: Pool::Pair(Pair::ZincBrass),
+            effect: NodeEffect::PersuasionTicks,
+            ranks: &[rank(1, 60), rank(2, 120)],
+            requires: &[Requirement::Node {
+                code: NODE_PERSUASION,
                 rank: 1,
             }],
         },
@@ -1043,6 +1082,8 @@ pub fn validate_catalog(catalog: &Catalog) -> Result<(), CatalogError> {
             NodeEffect::CourageTicks => 400,
             NodeEffect::RetreatBlocks => 16,
             NodeEffect::RetreatPercent => 100,
+            NodeEffect::PersuasionPercent => 40,
+            NodeEffect::PersuasionTicks => 400,
             NodeEffect::OuterReachBlocks => 4,
         };
         // Flare steps of 100 keep consumption exact for any reduction step of 10.
@@ -1067,6 +1108,8 @@ pub fn validate_catalog(catalog: &Catalog) -> Result<(), CatalogError> {
         // Six metals lit at most; transition never removes more than the penalty.
         (NodeEffect::ExtraBurning, 4),
         (NodeEffect::TransitionMilli, 1_000),
+        // Unflared; the flare adds 10 up to the 80 % cap.
+        (NodeEffect::PersuasionPercent, 70),
     ] {
         let total: u32 = catalog
             .nodes
