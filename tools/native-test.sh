@@ -679,7 +679,7 @@ case "$scenario" in
     p3c_scenario ;;
   g[1-5]|m4|tp[1-6]|zb[1-9])  # P8 skill map, general nodes, tin/pewter, zinc/brass (tools/p8-lib.sh)
     p8_scenario ;;
-  ps[1-6])  # P8 persuasion (tools/p8-ps-lib.sh)
+  ps[1-5])  # P8 persuasion (tools/p8-ps-lib.sh)
     ps_scenario ;;
   *) die "unknown scenario $scenario" ;;
 esac

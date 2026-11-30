@@ -9,7 +9,9 @@
 //!
 //! What a save in the middle of a trade keeps heals at the next opening: the game works a
 //! villager's special prices out again when a trade opens; a wandering trader's are always zero
-//! in the game, so they are put to zero here, with brass or without.
+//! in the game, so they are put to zero here, with brass or without. That also covers a player
+//! who crosses a portal with the trade open: this pin then refuses every write to that seller,
+//! and every trade, with brass or without, until the world is loaded again (measured).
 use crate::bridge::Session;
 use crate::zinc_brass::{alive, gaze, kind, lit, near};
 use allomancy_core::{
@@ -64,8 +66,6 @@ struct Trade {
     /// Closed, and the seller opened again before its prices went back: the game has worked a
     /// villager's out again (a wandering trader's still have to go back).
     reopened: bool,
-    /// The game refused to take a price back (logged once; tried again every pass).
-    refused: bool,
 }
 
 #[derive(Default)]
@@ -110,7 +110,6 @@ impl Persuasion {
                 found: None,
                 prices: Vec::new(),
                 reopened: false,
-                refused: false,
             };
             self.trades.insert(player, trade);
         }
@@ -271,7 +270,7 @@ impl Persuasion {
     /// Closed trades: the game's own prices again.
     fn put_back(&mut self, host: &mut dyn ServerHost, level: LevelRef) {
         let closing = std::mem::take(&mut self.closing);
-        for mut trade in closing {
+        for trade in closing {
             match trade.found {
                 Some((entity, at)) if at == level => {
                     let read: &dyn Host = host;
@@ -282,28 +281,16 @@ impl Persuasion {
                     let Some(merchant) = host.merchant(entity) else {
                         continue;
                     };
-                    let mut refused = false;
                     for (index, offer) in offers(host, merchant).into_iter().enumerate() {
                         let current = offer.special_price_diff;
                         let own = own_price(trade.prices.get(index).copied(), current);
                         if own != current {
                             let ok = write(host, merchant, index, offer, own);
-                            refused |= !ok;
-                            if !ok && trade.refused {
-                                continue;
-                            }
                             eprintln!(
                                 "MISTBRN event=price_back entity={} index={index} special={own} ok={ok}",
                                 entity.id()
                             );
                         }
-                    }
-                    // After a player crosses a portal with the trade open the game refuses every
-                    // write to that seller (measured, pin 0a875da): tried again on every pass.
-                    // The price heals at the next opening in any case.
-                    if refused {
-                        trade.refused = true;
-                        self.closing.push(trade);
                     }
                 }
                 // Never reached by a pass: nothing was written.
