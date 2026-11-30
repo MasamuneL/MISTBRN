@@ -17,6 +17,7 @@ V cambia a zinc/latón (mantén V para la rueda). Z enciende zinc, X latón, R a
 - **Apaciguar (latón)**: la criatura te suelta y no puede volver a elegirte mientras arde el latón y 5 s después; las neutrales enfadadas se calman.
 - **Jefes**: el guardián anciano y el Wither, solo 2 s y luego 30 s de inmunidad. El warden, los piglins, los hoglins, la breeze y la dragona no se ven afectados.
 - Nodos: **Provocación lejana** e **Ira duradera** (zinc); **Calma lejana** y **Calma duradera** (latón); **Infundir valor** (zinc sobre tu lobo o un gólem de hierro construido: fuerza y velocidad 10 s, y ataca a lo último que golpeaste), con **Valor feroz** y **Valor firme**; **Retirada** (la criatura apaciguada se aleja 8 bloques), con **Distancia** y **Retirada rápida**.
+- **Persuasión (latón)**: mira a un aldeano o mercader errante con latón encendido y abre su comercio: te cobra un 10 % menos de esmeraldas (redondeado hacia arriba, mínimo 1). Lo que le vendes no cambia. Al apagar dura 5 s y después ese vendedor lo ignora 10 s. Con **Persuasión** (pide Retirada), 30 %; **Don de gentes**, 50 % y 70 %; avivado, 10 puntos más, hasta el 80 %; **Trato duradero**, +3 o +6 s (Calma duradera también lo alarga).
 - **Influencia selectiva** (al fondo; pide las dos técnicas y el principio de la emoción): con los dos metales, la criatura que miras queda provocada y las demás a 8 bloques, apaciguadas.
 - **Investigación «el principio de la emoción»**, con dos de estas tres: provocar a una neutral, apaciguar a una hostil que te perseguía, provocar y apaciguar a la misma criatura en menos de 30 s. Se concluye en un alambique.
 - **Puente Alcance externo** (General, entre hierro/acero y zinc/latón; pide Alcance y Calma lejana): +2 bloques a hierro, acero, zinc y latón.
@@ -28,9 +29,11 @@ V cambia a zinc/latón (mantén V para la rueda). Z enciende zinc, X latón, R a
 3. Con Infundir valor, enciende zinc mirando a tu lobo y golpea a una criatura: el lobo la ataca.
 4. Con Retirada, apacigua a un husk cercano: se aleja.
 5. Concluye el principio de la emoción, compra Influencia selectiva y enciende los dos metales entre varios husks.
+6. Sin nodos de duración y con latón, mira a un aldeano y abre su comercio: una oferta de 10 esmeraldas o más sale rebajada. Cierra, apaga, espera 10 s y vuelve a abrir: precio normal.
 
 ## Qué anotar
 
+- Precios que siguen rebajados con el latón apagado, o que no vuelven a su valor.
 - Criaturas que siguen provocadas o calmadas tras apagar, morir o cambiar de dimensión.
 - Fuerza o velocidad que se quedan en un aliado.
 - Texto tapado en el mapa o iconos que no se entienden.

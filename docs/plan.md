@@ -427,3 +427,9 @@ Aprobado por el usuario el 2026-11-25. Cuatro ramas, cada una con su batería y 
 - **Fuera**: los mobs con «brain» (el pin no escribe su objetivo) y la dragona; jefes compatibles: guardián anciano y Wither. Un gólem `PlayerCreated` es aliado de cualquier jugador (vanilla no guarda quién lo construyó).
 - **Arte**: 12 iconos en dos filas nuevas del atlas (128×128). Codex APROBADO en la vista previa (ronda 3) y con un ajuste de contraste en el juego.
 - **Escenarios**: ZB1 provocar, ZB2 apaciguar e inmunidad, ZB3 jefe (40 + 600 ticks) y mob con «brain», ZB4 valor, aliados, retirada y recarga, ZB5 influencia selectiva, ZB6 tercera evidencia, mapa (op 9), puente 27 y limpieza.
+
+**`feat/p8-brass-persuasion`**
+- **Núcleo**: 77 `persuasion` (pide 74; 30 %), 78 `persuasion_power` (50/70 %), 79 `persuasion_duration` (+60/+120 ticks). Innato 10 %, avivado +10, tope 80 %. `persuaded_special`: sobre el precio de vanilla, hacia arriba, mínimo 1. Sustituye a la tercera técnica prevista del latón.
+- **Adaptador** (`persuasion.rs`): el descuento existe solo con el comercio abierto (`entity_interact` y `player_container_open`) y solo en ofertas que se pagan con esmeraldas. Al abrir, el ajuste del mercader errante se pone a 0. El mod no guarda nada; el ajuste puede quedar en la oferta tras un corte y se corrige al abrir.
+- **Mapa**: la línea a 80 sale de 74 y rodea 75 y 78.
+- **Escenarios** (`tools/p8-ps-lib.sh`): PS1 aldeano, PS2 nodos y mapa, PS3 mercader errante, PS4 cortes, PS5 vendedor con IA, varias compras y ofertas sin generar.
