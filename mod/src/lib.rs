@@ -14,6 +14,7 @@ mod hud;
 mod milestones;
 mod p4;
 mod paint;
+mod persuasion_spike;
 mod save;
 mod scenario;
 mod senses;
@@ -50,6 +51,7 @@ struct Allomancy {
     beach_salt: Mutex<alchemy::BeachSalt>,
     tin_pewter: Mutex<tin_pewter::TinPewterPowers>,
     zinc_brass: Mutex<zinc_brass::ZincBrassPowers>,
+    spike: Mutex<persuasion_spike::Spike>,
 }
 
 impl Default for Allomancy {
@@ -65,6 +67,7 @@ impl Default for Allomancy {
             beach_salt: Mutex::default(),
             tin_pewter: Mutex::default(),
             zinc_brass: Mutex::default(),
+            spike: Mutex::default(),
         }
     }
 }
@@ -254,6 +257,9 @@ impl Hooks for Allomancy {
         self.milestones().tick_level(host, &session, event.level);
         self.zinc_brass().tick_level(host, &session, event.level);
         drop(session);
+        if let Ok(mut spike) = self.spike.lock() {
+            spike.tick_level(host, event.level);
+        }
         let Some(dimension) = event.level.dimension().id(host) else {
             return;
         };
@@ -359,6 +365,12 @@ impl Hooks for Allomancy {
             _ => None,
         };
         match command.literals.get(1).map(String::as_str) {
+            Some("persuade") => {
+                if let Ok(mut spike) = self.spike.lock() {
+                    spike.ask(player.uuid(), integer("count").unwrap_or(0));
+                }
+                return Flow::Cancel;
+            }
             Some("xp") => {
                 let category = integer("category")
                     .and_then(|c| u8::try_from(c).ok())
@@ -430,6 +442,7 @@ impl Hooks for Allomancy {
         _: &mut dyn ServerHost,
         event: &mut PlayerContainerOpenEvent<'_>,
     ) {
+        eprintln!("MISTBRN event=spike_menu state=open menu={}", event.menu);
         self.controls().menu_opened(event.player);
     }
 
@@ -438,6 +451,7 @@ impl Hooks for Allomancy {
         _: &mut dyn ServerHost,
         event: &mut PlayerContainerCloseEvent<'_>,
     ) {
+        eprintln!("MISTBRN event=spike_menu state=closed");
         self.controls().menu_closed(event.player);
     }
 

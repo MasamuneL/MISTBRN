@@ -1006,6 +1006,45 @@ SCRIPT
         k_ok "nothing of zinc or brass came back with the world"
       else k_fail "after reopening: $(grep -aE 'save_loaded|zinc_|brass_|zb_' "$dir/zb9-reopened.log" | head -5)"; fi
       expect 2 report state=active burn_zinc=off ;;
+    ps0)  # spike: what vanilla does with a discount written into a merchant's offers
+      local id kind
+      p4_fixture
+      ctl command "gamemode survival" >/dev/null
+      ctl command "effect give @s minecraft:resistance 9999 4 true" >/dev/null
+      ctl command "give @s minecraft:emerald 64" >/dev/null
+      for kind in villager wandering_trader; do
+        echo "== $kind" | tee -a "$dir/report.txt"
+        ctl command "summon minecraft:$kind 514.5 100 512.5 {NoAI:1b,PersistenceRequired:1b,Tags:[$kind],VillagerData:{profession:\"minecraft:librarian\",level:2,type:\"minecraft:plains\"},Offers:{Recipes:[{buy:{id:\"minecraft:emerald\",count:20},sell:{id:\"minecraft:book\",count:1},maxUses:16,uses:0,priceMultiplier:0.05f,specialPrice:0,demand:0,xp:1,rewardExp:1b}]}}" > "$dir/ps0-$kind-summon.json"
+        ctl wait 10 >/dev/null
+        id="$(ctl entities 8 "$kind" | jq -r '[.. | objects | select(has("id")) | .id] | first // empty')"
+        echo "id=$id" | tee -a "$dir/report.txt"
+        ps0_open() { ctl interact-entity "$id" > "$dir/ps0-$kind-$1-open.json" || true; ctl wait 5 >/dev/null; ctl menu > "$dir/ps0-$kind-$1-menu.json" || true; }
+        ps0_nbt() { ctl command "data get entity @e[tag=$kind,limit=1] Offers" > "$dir/ps0-$kind-$1-nbt.json" || true; }
+        ps0_nbt before
+        ps0_open plain; ctl close >/dev/null || true; ctl wait 5 >/dev/null
+        # Written closed, then opened; written again while open; bought; closed.
+        ctl command "mistbrn-test persuade 50" >/dev/null; ctl wait 5 >/dev/null
+        ps0_nbt written
+        ps0_open written; p5_screenshot "ps0-$kind-written"
+        ctl command "mistbrn-test persuade 80" >/dev/null || true; ctl wait 5 >/dev/null
+        ctl menu > "$dir/ps0-$kind-live-menu.json" || true; p5_screenshot "ps0-$kind-live"
+        ctl close >/dev/null || true; ctl wait 10 >/dev/null
+        ps0_nbt closed
+        ps0_open reopened; ctl close >/dev/null || true; ctl wait 5 >/dev/null
+        # Put back to nothing: the price must be the first one again.
+        ctl command "mistbrn-test persuade 0" >/dev/null; ctl wait 5 >/dev/null
+        ps0_nbt undone
+        ctl command "mistbrn-test persuade 50" >/dev/null; ctl wait 5 >/dev/null
+        # Out of the way: the next merchant takes the place in view.
+        ctl command "tp @e[tag=$kind] 520.5 100 515.5" >/dev/null; ctl wait 5 >/dev/null
+      done
+      # A hard cut with the discount written and saved, then a load.
+      ctl save >/dev/null; kill_game
+      report
+      for kind in villager wandering_trader; do
+        ctl command "data get entity @e[tag=$kind,limit=1] Offers" > "$dir/ps0-$kind-reload-nbt.json" || true
+      done
+      quit_game ;;
     *) return 1 ;;
   esac
 }

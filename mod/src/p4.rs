@@ -1071,7 +1071,7 @@ fn parse_metal(name: &str) -> Option<Metal> {
 }
 
 /// `/mistbrn-test …`, registered only when `MISTBRN_TEST_SCENARIO=p4`.
-pub(crate) const TEST_COMMANDS: [&str; 13] = [
+pub(crate) const TEST_COMMANDS: [&str; 14] = [
     "mistbrn-test burn <metal:word>",
     "mistbrn-test burn <metal:word> <mode:word>",
     "mistbrn-test off",
@@ -1089,6 +1089,7 @@ pub(crate) const TEST_COMMANDS: [&str; 13] = [
     "mistbrn-test xp <amount:integer> <category:integer>",
     "mistbrn-test evidence <bit:integer> <research:integer>",
     // P6: the nearest bastion's start, then a block inside one of its pieces near the player.
+    "mistbrn-test persuade <count:integer>",
     "mistbrn-test bastion-find",
     "mistbrn-test bastion-probe",
     // P7b (L4): keep one of the mod's settings as its options page would.
