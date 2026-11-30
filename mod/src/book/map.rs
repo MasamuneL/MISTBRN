@@ -38,6 +38,9 @@ const SUB_DEG: f32 = 12.0;
 const BRANCH_DEG: f32 = 20.0;
 const COMBINED_R: f32 = 330.0;
 const BRIDGE_R: f32 = 180.0;
+/// Where the line that skips the third technique bends, between that one's sub-nodes and the
+/// second's: radius and degrees from the bisector, towards its branch.
+const SKIP_BENDS: [(f32, f32); 2] = [(222.0, 13.8), (274.0, 1.2)];
 /// Where a sector's name goes, between its two branches.
 pub(crate) const LABEL_R: f32 = 215.0;
 
@@ -305,11 +308,16 @@ pub(crate) fn map_layout() -> (Vec<Place>, Vec<Link>) {
                 let skips = row == 2
                     && matches!((*technique, sector.combined), (Slot::Node(third), Slot::Node(code))
                         if !requires(code, third));
-                let from = if skips {
-                    polar(TECHNIQUE_R[1], angle)
-                } else {
-                    at
-                };
+                let mut from = at;
+                if skips {
+                    from = polar(TECHNIQUE_R[1], angle);
+                    let side = if b == 0 { -1.0 } else { 1.0 };
+                    for (radius, degrees) in SKIP_BENDS {
+                        let bend = polar(radius, sector.bisector + side * degrees);
+                        links.push((from, bend, into));
+                        from = bend;
+                    }
+                }
                 links.push((from, next, into));
             }
         }
@@ -559,14 +567,23 @@ mod tests {
             .collect();
         assert!(into_selective.iter().any(|l| l.0 == at(NODE_RETREAT)));
         assert!(!into_selective.iter().any(|l| l.0 == at(NODE_PERSUASION)));
-        let lines = [
+        // Retreat's line to selective influence, segment by segment.
+        let mut lines = Vec::new();
+        let mut from = at(NODE_RETREAT);
+        while from != at(NODE_SELECTIVE) {
+            let next = into_selective.iter().find(|l| l.0 == from).unwrap();
+            lines.push((next.0, next.1));
+            from = next.1;
+        }
+        for (a, b) in [
             (at(NODE_RETREAT), at(NODE_PERSUASION)),
             (at(NODE_PERSUASION), at(NODE_PERSUASION_POWER)),
             (at(NODE_PERSUASION), at(NODE_PERSUASION_DURATION)),
-            (at(NODE_RETREAT), at(NODE_SELECTIVE)),
-        ];
-        for (a, b) in lines {
+        ] {
             assert!(links.iter().any(|l| l.0 == a && l.1 == b), "{a:?} {b:?}");
+            lines.push((a, b));
+        }
+        for (a, b) in lines {
             for &(c, d, into) in &links {
                 if a != c && a != d && b != c && b != d {
                     let crosses = cross(a, b, c) * cross(a, b, d) < 0.0
@@ -574,18 +591,43 @@ mod tests {
                     assert!(!crosses, "crosses the link into {into:?}");
                 }
             }
-            let length = (b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2);
             for place in places.iter().filter(|p| p.at != a && p.at != b) {
-                let gap = |drop: f32| {
-                    let p = [place.at[0], place.at[1] + drop];
-                    let t =
-                        ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / length;
-                    let t = t.clamp(0.0, 1.0);
-                    let near = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
-                    ((p[0] - near[0]).powi(2) + (p[1] - near[1]).powi(2)).sqrt()
+                let Target::Node(code) = place.target else {
+                    continue;
                 };
-                for drop in [0.0, NODE_U / 2.0 + 4.0] {
-                    assert!(gap(drop) >= 10.0, "{} {:?} {a:?}", gap(drop), place.target);
+                // Retreat and selective influence are the ends of the whole line.
+                if (code == NODE_RETREAT || code == NODE_SELECTIVE)
+                    && (a == at(code) || b == at(code))
+                {
+                    continue;
+                }
+                // The frame, and under it the rank marks: of a fixed size in pixels, so at the
+                // smallest zoom they take the most map (4 wide, every 6, 2 to 6 below the frame).
+                let marks = node_def(code, &CATALOG).unwrap().ranks.len() as f32;
+                let half = NODE_U / 2.0;
+                let boxes = [
+                    [half, -half, half],
+                    [
+                        (marks * 6.0 - 2.0) / 2.0 / ZOOM_MIN,
+                        half + 2.0 / ZOOM_MIN,
+                        half + 6.0 / ZOOM_MIN,
+                    ],
+                ];
+                for i in 0..=100 {
+                    let t = i as f32 / 100.0;
+                    let x = a[0] + (b[0] - a[0]) * t - place.at[0];
+                    let y = a[1] + (b[1] - a[1]) * t - place.at[1];
+                    for [wide, top, bottom] in boxes {
+                        let dx = (x.abs() - wide).max(0.0);
+                        let dy = (top - y).max(y - bottom).max(0.0);
+                        // A dot is a pixel to each side (2 units): 2 more stay free.
+                        assert!(
+                            dx.hypot(dy) >= 4.0,
+                            "{a:?}-{b:?} runs {} from {:?}",
+                            dx.hypot(dy),
+                            place.target
+                        );
+                    }
                 }
             }
         }
