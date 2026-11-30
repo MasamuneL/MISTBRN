@@ -120,7 +120,8 @@ impl Persuasion {
     /// closes it before leaving, and afterwards the game refuses the write (seen in the game).
     pub(crate) fn closed(&mut self, host: &mut dyn ServerHost, player: u128) {
         if let Some(mut trade) = self.take_closed(player)
-            && !restore(host, &mut trade)
+            && (trade.found.is_some_and(|(_, at)| !at.in_place(host))
+                || !restore(host, &mut trade, self.tick))
         {
             self.closing.push(trade);
         }
@@ -283,7 +284,7 @@ impl Persuasion {
     fn put_back(&mut self, host: &mut dyn ServerHost, level: LevelRef) {
         for mut trade in std::mem::take(&mut self.closing) {
             let here = trade.found.is_none_or(|(_, at)| at == level);
-            if !here || !restore(host, &mut trade) {
+            if !here || !restore(host, &mut trade, self.tick) {
                 self.closing.push(trade);
             }
         }
@@ -354,7 +355,7 @@ impl Persuasion {
 
 /// Puts the game's own prices back in a closed trade. False when the game refused one: it is
 /// tried again on a later pass.
-fn restore(host: &mut dyn ServerHost, trade: &mut Trade) -> bool {
+fn restore(host: &mut dyn ServerHost, trade: &mut Trade, tick: u64) -> bool {
     // Never reached by a pass: nothing was written.
     let Some((entity, level)) = trade.found else {
         return true;
@@ -365,8 +366,40 @@ fn restore(host: &mut dyn ServerHost, trade: &mut Trade) -> bool {
     }
     // Gone or unloaded: what its save keeps heals at the next opening.
     let Some(merchant) = host.merchant(entity) else {
+        eprintln!(
+            "MISTBRN event=price_probe entity={} merchant=none",
+            entity.id()
+        );
         return true;
     };
+    // Probe: a reference looked up again by its place, and how the game answers each write.
+    let read: &dyn Host = host;
+    let at = entity.position(read);
+    let fresh = at.and_then(|at| {
+        near(read, level, at, 1.0)
+            .into_iter()
+            .find(|e| e.id() == entity.id())
+    });
+    let players = host.players().server_players().len();
+    if trade.refused && tick.is_multiple_of(20) {
+        for (index, mut offer) in offers(host, merchant).into_iter().enumerate() {
+            let own = own_price(trade.prices.get(index).copied(), offer.special_price_diff);
+            offer.special_price_diff = own;
+            let old = merchant.set_offer(host, index as u32, offer.clone());
+            let again = fresh
+                .and_then(|e| host.merchant(e))
+                .map(|m| m.set_offer(host, index as u32, offer));
+            let read: &dyn Host = host;
+            eprintln!(
+                "MISTBRN event=price_probe entity={} tick={tick} at={at:?} fresh={} same={} old={old:?} again={again:?} in_place={} trading={} players={players}",
+                entity.id(),
+                fresh.is_some(),
+                fresh == Some(entity),
+                level.in_place(read),
+                merchant.trading_player(read).is_some()
+            );
+        }
+    }
     let mut settled = true;
     for (index, offer) in offers(host, merchant).into_iter().enumerate() {
         let current = offer.special_price_diff;
