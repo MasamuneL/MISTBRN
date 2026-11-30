@@ -314,6 +314,26 @@ ps_scenario() {
       ps_seen "a rolled offer was discounted" "event=price entity=$id index=[0-9]+ own=0 special=-[0-9]+ percent=10 ok=true"
       ps_close fresh
       quit_game ;;
+    ps6)  # control of the crossing, no brass at any time: whether the game itself lets a seller
+          # trade again once the player crossed a portal with the trade open, and after a reload
+      ps_setup
+      ps_seller villager c "$PS_JOB,NoAI:1b,Offers:{Recipes:[$(ps_offer 0)]}"
+      ps_open control; ps_portal
+      ctl command "execute in minecraft:overworld run setblock 512 100 512 minecraft:air" >/dev/null
+      ctl command "execute in minecraft:overworld run tp @s 512.5 100 512.5" >/dev/null
+      ctl wait 40 >/dev/null; ctl wait-for loaded --timeout 120 >/dev/null; ctl wait 40 >/dev/null
+      ps_id villager control-back
+      ps_try control-back interact-entity "$id" || true
+      ctl wait 10 >/dev/null
+      if ps_station; then echo "CONTROL opens=yes"; else echo "CONTROL opens=no"; fi | tee -a "$dir/report.txt"
+      p5_screenshot ps6-back
+      ctl close >/dev/null 2>&1 || true
+      ctl save >/dev/null; quit_game; ps_relaunch
+      ps_id villager control-reload
+      ps_try control-reload interact-entity "$id" || true
+      ctl wait 10 >/dev/null
+      if ps_station; then echo "RELOADED opens=yes"; else echo "RELOADED opens=no"; fi | tee -a "$dir/report.txt"
+      quit_game ;;
     *) return 1 ;;
   esac
 }
