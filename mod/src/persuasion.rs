@@ -64,6 +64,8 @@ struct Trade {
     /// Closed, and the seller opened again before its prices went back: the game has worked a
     /// villager's out again (a wandering trader's still have to go back).
     reopened: bool,
+    /// The game refused to take a price back (logged once; tried again every pass).
+    refused: bool,
 }
 
 #[derive(Default)]
@@ -108,6 +110,7 @@ impl Persuasion {
                 found: None,
                 prices: Vec::new(),
                 reopened: false,
+                refused: false,
             };
             self.trades.insert(player, trade);
         }
@@ -268,7 +271,7 @@ impl Persuasion {
     /// Closed trades: the game's own prices again.
     fn put_back(&mut self, host: &mut dyn ServerHost, level: LevelRef) {
         let closing = std::mem::take(&mut self.closing);
-        for trade in closing {
+        for mut trade in closing {
             match trade.found {
                 Some((entity, at)) if at == level => {
                     let read: &dyn Host = host;
@@ -279,16 +282,27 @@ impl Persuasion {
                     let Some(merchant) = host.merchant(entity) else {
                         continue;
                     };
+                    let mut refused = false;
                     for (index, offer) in offers(host, merchant).into_iter().enumerate() {
                         let current = offer.special_price_diff;
                         let own = own_price(trade.prices.get(index).copied(), current);
                         if own != current {
                             let ok = write(host, merchant, index, offer, own);
+                            refused |= !ok;
+                            if !ok && trade.refused {
+                                continue;
+                            }
                             eprintln!(
                                 "MISTBRN event=price_back entity={} index={index} special={own} ok={ok}",
                                 entity.id()
                             );
                         }
+                    }
+                    // Seen in the game when the player crosses a portal with the trade open: the
+                    // write is tried again on every pass until the game takes it.
+                    if refused {
+                        trade.refused = true;
+                        self.closing.push(trade);
                     }
                 }
                 // Never reached by a pass: nothing was written.

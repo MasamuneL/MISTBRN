@@ -130,7 +130,7 @@ ps_scenario() {
       ps_special off-50 v 0 -2
       ctl wait 80 >/dev/null
       ps_special off-130 v 0 0
-      ps_buy off 20; ps_close off
+      ps_close off
       ps_seen "ended by time" "event=persuade_end entity=$id reason=time"
       # Immune for 200 ticks, then persuaded again.
       before="$(ps_lines "event=persuade entity=$id ")"
@@ -187,6 +187,10 @@ ps_scenario() {
       ps_setup
       p8_zb_xp 12000
       ctl command "mistbrn-test inject select_zinc_brass" >/dev/null; ctl wait 10 >/dev/null
+      # Iron and steel too: the bridge 27 shows only once both its sectors are open.
+      ctl command "mistbrn-test credit iron 10000" >/dev/null
+      ctl command "mistbrn-test credit steel 10000" >/dev/null
+      ctl command "mistbrn-test inject select_zinc_brass" >/dev/null; ctl wait 10 >/dev/null
       p8_buy 77 1
       for code in 72 74; do p8_buy "$code" 1; done
       book_quiet
@@ -217,7 +221,7 @@ ps_scenario() {
       ps_open long; ctl command "mistbrn-test off" >/dev/null
       ctl wait 120 >/dev/null; ps_special long-120 v 0 -14
       ctl wait 80 >/dev/null; ps_special long-200 v 0 0
-      ps_close long
+      ps_buy long 20; ps_close long
       book_open ps2-after
       p8_map_shots ps2-after
       k_key esc 10
