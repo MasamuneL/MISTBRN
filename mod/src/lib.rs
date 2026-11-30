@@ -24,18 +24,19 @@ mod zinc_brass;
 use mod_api::command::{CommandArgumentValue, CommandSource};
 use mod_api::{
     self, Authority as HostAuthority, BlockDropsEvent, ClientHost, ClientPlayerLoggingOutEvent,
-    ClientTickPostEvent, ContainerLootFilledEvent, EntityOutlineEvent, EntityTeleportEvent, Flow,
-    FurnaceSmeltEvent, GuiLayerDrawEvent, Hooks, HostSide, InteractionResult,
-    ItemPickedUpPostEvent, LevelHost, LevelRandomHost, LevelTickPostEvent, LivingChangeTargetEvent,
-    LivingDamagePostEvent, LivingDeathEvent, LivingDeathPostEvent, LivingEntityUseItemFinishEvent,
-    LivingFallEvent, LivingIncomingDamageEvent, LivingJumpPowerEvent, LoopContext, LoopSide,
-    MovementInputEvent, PlayerChangedDimensionEvent, PlayerCloneEvent, PlayerContainerCloseEvent,
-    PlayerContainerOpenEvent, PlayerDiedEvent, PlayerLoggedInEvent, PlayerLoggedOutEvent,
-    RegisterCommandsEvent, RegisterGuiLayersEvent, Registrar, RegistrationContext, RenderFogEvent,
-    RightClickItemEvent, RunModCommandEvent, ScreenKeyPressedPreEvent, ScreenKeyReleasedPreEvent,
+    ClientTickPostEvent, ContainerLootFilledEvent, EntityInteractEvent, EntityOutlineEvent,
+    EntityTeleportEvent, Flow, FurnaceSmeltEvent, GuiLayerDrawEvent, Hooks, HostSide,
+    InteractionResult, ItemPickedUpPostEvent, LevelHost, LevelRandomHost, LevelTickPostEvent,
+    LivingChangeTargetEvent, LivingDamagePostEvent, LivingDeathEvent, LivingDeathPostEvent,
+    LivingEntityUseItemFinishEvent, LivingFallEvent, LivingIncomingDamageEvent,
+    LivingJumpPowerEvent, LoopContext, LoopSide, MovementInputEvent, PlayerChangedDimensionEvent,
+    PlayerCloneEvent, PlayerContainerCloseEvent, PlayerContainerOpenEvent, PlayerDiedEvent,
+    PlayerLoggedInEvent, PlayerLoggedOutEvent, PlayerTradeEvent, RegisterCommandsEvent,
+    RegisterGuiLayersEvent, Registrar, RegistrationContext, RenderFogEvent, RightClickItemEvent,
+    RunModCommandEvent, ScreenKeyPressedPreEvent, ScreenKeyReleasedPreEvent,
     ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
     ScreenMouseDraggedPreEvent, ScreenMouseScrolledPreEvent, ScreenRenderPostEvent, ServerHost,
-    ServerStoppedEvent, ServerTickEvent, ServerTickPhase,
+    ServerStoppedEvent, ServerTickEvent, ServerTickPhase, TradeSelectEvent, TradeWithVillagerEvent,
 };
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -442,7 +443,10 @@ impl Hooks for Allomancy {
         _: &mut dyn ServerHost,
         event: &mut PlayerContainerOpenEvent<'_>,
     ) {
-        eprintln!("MISTBRN event=spike_menu state=open menu={}", event.menu);
+        eprintln!(
+            "MISTBRN event=spike_menu state=open menu={} player={}",
+            event.menu, event.player
+        );
         self.controls().menu_opened(event.player);
     }
 
@@ -451,8 +455,59 @@ impl Hooks for Allomancy {
         _: &mut dyn ServerHost,
         event: &mut PlayerContainerCloseEvent<'_>,
     ) {
-        eprintln!("MISTBRN event=spike_menu state=closed");
+        eprintln!(
+            "MISTBRN event=spike_menu state=closed menu={} player={}",
+            event.menu, event.player
+        );
         self.controls().menu_closed(event.player);
+    }
+
+    fn entity_interact(
+        &self,
+        side: HostSide<'_>,
+        event: &mut EntityInteractEvent<'_>,
+    ) -> Option<InteractionResult> {
+        if let HostSide::Server(host) = side {
+            eprintln!(
+                "MISTBRN event=spike_interact entity={} kind={} hand={:?} acting={:?}",
+                event.entity,
+                event.kind,
+                event.hand,
+                host.players().acting_player().map(|p| p.uuid())
+            );
+        }
+        None
+    }
+
+    fn trade_select(&self, _: &mut dyn ServerHost, event: &mut TradeSelectEvent<'_>) {
+        eprintln!(
+            "MISTBRN event=spike_select player={} villager={:?} index={}",
+            event.player, event.villager, event.index
+        );
+    }
+
+    fn player_trade(&self, _: &mut dyn ServerHost, event: &mut PlayerTradeEvent<'_>) {
+        eprintln!(
+            "MISTBRN event=spike_trade player={} entity={}",
+            event.player, event.entity_id
+        );
+    }
+
+    fn trade_with_villager(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut TradeWithVillagerEvent<'_>,
+    ) {
+        let acting = host.players().acting_player().map(|p| p.uuid());
+        eprintln!(
+            "MISTBRN event=spike_traded merchant={} kind={} acting={acting:?} cost={:?} special={} demand={} uses={}",
+            event.merchant,
+            event.kind,
+            event.offer.cost_a_count(host),
+            event.offer.special_price_diff,
+            event.offer.demand,
+            event.offer.uses
+        );
     }
 
     fn player_logged_in(&self, host: &mut dyn ServerHost, event: &mut PlayerLoggedInEvent<'_>) {

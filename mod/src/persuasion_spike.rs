@@ -7,7 +7,7 @@ const NEAR: f64 = 8.0;
 
 #[derive(Default)]
 pub(crate) struct Spike {
-    /// Discounts asked for, in percent, for the merchants near that player.
+    /// Discounts asked for, in percent (over 100: only a fresh line with the offers), for the merchants near that player.
     asked: Vec<(u128, u32)>,
     /// The offers last logged for each merchant.
     seen: BTreeMap<u32, String>,
@@ -15,7 +15,7 @@ pub(crate) struct Spike {
 
 impl Spike {
     pub(crate) fn ask(&mut self, uuid: u128, percent: u32) {
-        self.asked.push((uuid, percent.min(100)));
+        self.asked.push((uuid, percent));
     }
 
     pub(crate) fn tick_level(&mut self, host: &mut dyn ServerHost, level: LevelRef) {
@@ -45,7 +45,17 @@ impl Spike {
                 let Some(merchant) = host.merchant(entity) else {
                     continue;
                 };
+                let mut read_asked = false;
                 for &percent in &asked {
+                    if percent > 100 {
+                        read_asked = true;
+                        continue;
+                    }
+                    eprintln!(
+                        "MISTBRN event=spike_asked entity={} offers={:?}",
+                        entity.id(),
+                        merchant.offers(host).map(|o| o.len())
+                    );
                     let read: &dyn Host = host;
                     for (index, mut offer) in merchant
                         .offers(read)
@@ -86,6 +96,9 @@ impl Spike {
                     offers.join(","),
                     merchant.trading_player(read).is_some()
                 );
+                if read_asked {
+                    eprintln!("MISTBRN event=spike_read entity={} {line}", entity.id());
+                }
                 if self.seen.get(&entity.id()) != Some(&line) {
                     eprintln!("MISTBRN event=spike_offers entity={} {line}", entity.id());
                     self.seen.insert(entity.id(), line);

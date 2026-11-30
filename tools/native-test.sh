@@ -29,6 +29,8 @@ source "$(dirname "$0")/p7b-lib.sh"
 source "$(dirname "$0")/p3c-lib.sh"
 # shellcheck source=tools/p8-lib.sh
 source "$(dirname "$0")/p8-lib.sh"
+# shellcheck source=tools/p8-ps-lib.sh
+source "$(dirname "$0")/p8-ps-lib.sh"
 require jq grep cksum
 
 scenario="${1:-}"; [[ -n "$scenario" ]] || die "usage: $0 <scenario> [run-name]"
@@ -675,8 +677,10 @@ case "$scenario" in
     p7b_scenario ;;
   a[1-6]|av)  # P3c alchemy (tools/p3c-lib.sh)
     p3c_scenario ;;
-  g[1-5]|m4|tp[1-6]|zb[1-9]|ps0)  # P8 skill map, general nodes, tin/pewter, zinc/brass (tools/p8-lib.sh)
+  g[1-5]|m4|tp[1-6]|zb[1-9])  # P8 skill map, general nodes, tin/pewter, zinc/brass (tools/p8-lib.sh)
     p8_scenario ;;
+  ps0)  # P8 persuasion spike (tools/p8-ps-lib.sh)
+    ps_scenario ;;
   *) die "unknown scenario $scenario" ;;
 esac
 for n in $(seq 1 "$launch_no"); do check_load "$n"; done
