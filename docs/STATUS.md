@@ -2,7 +2,7 @@
 
 Actualizado el 2026-11-29.
 
-## Integrado en main (P8 parte 3 y su verificación)
+## Integrado en main (al integrar `fix/p8-zinc-brass` y `docs/p8-zb-verify`)
 
 | Fase | Resultado |
 |---|---|
@@ -25,7 +25,7 @@ El pin vigente es Horizon `nightly-2026-11-20-0a875da` (`0a875da91dbb0fdcb7ba8c4
 
 ## Reanudación
 
-- P8 en curso, en cuatro ramas: mapa (PR #24), estaño/peltre (PR #26) y zinc/latón (PR #28) integradas; quedan `feat/p8-brass-persuasion` (descuento en comercios, pedida el 2026-11-29) y después `feat/p8-copper-bronze`. Plan aprobado fuera del repo.
+- P8 en curso, en cinco ramas (la de persuasión se añadió el 2026-11-29): mapa (PR #24), estaño/peltre (PR #26) y zinc/latón (PR #28) integradas; quedan `feat/p8-brass-persuasion` (descuento en comercios, pedida el 2026-11-29) y después `feat/p8-copper-bronze`. Plan aprobado fuera del repo.
 - Toda revisión (Codex, Gemini), build y batería se lanza en una terminal herdr visible (`hc run --bg --name …`), nunca como proceso oculto en segundo plano.
 
 ## Siguiente acción exacta
