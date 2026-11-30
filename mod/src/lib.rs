@@ -443,10 +443,10 @@ impl Hooks for Allomancy {
 
     fn player_container_close(
         &self,
-        _: &mut dyn ServerHost,
+        host: &mut dyn ServerHost,
         event: &mut PlayerContainerCloseEvent<'_>,
     ) {
-        self.persuasion().closed(event.player);
+        self.persuasion().closed(host, event.player);
         self.controls().menu_closed(event.player);
     }
 
