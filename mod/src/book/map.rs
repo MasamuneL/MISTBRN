@@ -13,8 +13,9 @@ use super::{CANVAS, Target};
 use allomancy_core::{NODE_ACCEL, NODE_CAPACITY, NODE_COIN_JUMP, NODE_DOSING, NODE_ECONOMY};
 use allomancy_core::{
     NODE_BRASS_DURATION, NODE_BRASS_RANGE, NODE_COURAGE, NODE_COURAGE_DURATION, NODE_COURAGE_LEVEL,
-    NODE_OUTER_REACH, NODE_RETREAT, NODE_RETREAT_DISTANCE, NODE_RETREAT_SPEED, NODE_SELECTIVE,
-    NODE_ZINC_DURATION, NODE_ZINC_RANGE,
+    NODE_OUTER_REACH, NODE_PERSUASION, NODE_PERSUASION_DURATION, NODE_PERSUASION_POWER,
+    NODE_RETREAT, NODE_RETREAT_DISTANCE, NODE_RETREAT_SPEED, NODE_SELECTIVE, NODE_ZINC_DURATION,
+    NODE_ZINC_RANGE,
 };
 use allomancy_core::{
     NODE_FLARE_COST, NODE_HEARING, NODE_HEARING_MEMORY, NODE_HEARING_RANGE, NODE_JUMP_CUSHION,
@@ -37,6 +38,9 @@ const SUB_DEG: f32 = 12.0;
 const BRANCH_DEG: f32 = 20.0;
 const COMBINED_R: f32 = 330.0;
 const BRIDGE_R: f32 = 180.0;
+/// Where the line that skips the third technique bends, between that one's sub-nodes and the
+/// second's: radius and degrees from the bisector, towards its branch.
+const SKIP_BENDS: [(f32, f32); 2] = [(222.0, 13.8), (274.0, 1.2)];
 /// Where a sector's name goes, between its two branches.
 pub(crate) const LABEL_R: f32 = 215.0;
 
@@ -166,7 +170,13 @@ const SECTORS: [Sector; 4] = [
                         Slot::Node(NODE_RETREAT_SPEED),
                     ],
                 ),
-                UNKNOWN,
+                (
+                    Slot::Node(NODE_PERSUASION),
+                    [
+                        Slot::Node(NODE_PERSUASION_POWER),
+                        Slot::Node(NODE_PERSUASION_DURATION),
+                    ],
+                ),
             ],
         ],
         combined: Slot::Node(NODE_SELECTIVE),
@@ -239,6 +249,15 @@ fn target(slot: Slot, pair: Pair, branch: usize) -> Target {
     }
 }
 
+/// Whether node `code` asks for node `other`.
+fn requires(code: u16, other: u16) -> bool {
+    allomancy_core::node_def(code, &allomancy_core::CATALOG).is_some_and(|def| {
+        def.requires.iter().any(|requirement| {
+            matches!(*requirement, allomancy_core::Requirement::Node { code, .. } if code == other)
+        })
+    })
+}
+
 /// Every place and link of the map.
 pub(crate) fn map_layout() -> (Vec<Place>, Vec<Link>) {
     let mut places = Vec::new();
@@ -284,7 +303,22 @@ pub(crate) fn map_layout() -> (Vec<Place>, Vec<Link>) {
                     ),
                     None => (combined, target(sector.combined, sector.pair, b)),
                 };
-                links.push((at, next, into));
+                // A known third technique the combined one does not ask for: the line to the
+                // combined starts at the second, which it does ask for.
+                let skips = row == 2
+                    && matches!((*technique, sector.combined), (Slot::Node(third), Slot::Node(code))
+                        if !requires(code, third));
+                let mut from = at;
+                if skips {
+                    from = polar(TECHNIQUE_R[1], angle);
+                    let side = if b == 0 { -1.0 } else { 1.0 };
+                    for (radius, degrees) in SKIP_BENDS {
+                        let bend = polar(radius, sector.bisector + side * degrees);
+                        links.push((from, bend, into));
+                        from = bend;
+                    }
+                }
+                links.push((from, next, into));
             }
         }
         places.push(Place {
@@ -506,6 +540,94 @@ mod tests {
                     let near = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
                     let gap = ((p[0] - near[0]).powi(2) + (p[1] - near[1]).powi(2)).sqrt();
                     assert!(gap >= 10.0, "{gap} from {:?} (+{drop})", place.target);
+                }
+            }
+        }
+    }
+
+    // Catches a link of persuasion (or the one that goes past it to selective influence) crossing
+    // another link, or running over another node or the rank marks under it.
+    #[test]
+    fn the_persuasion_lines_stay_clear() {
+        let (places, links) = map_layout();
+        let at = |code| {
+            places
+                .iter()
+                .find(|p| p.target == Target::Node(code))
+                .map(|p| p.at)
+                .unwrap()
+        };
+        let cross = |o: [f32; 2], a: [f32; 2], b: [f32; 2]| {
+            (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+        };
+        // Selective influence asks for retreat, not for persuasion: its line starts there.
+        let into_selective: Vec<_> = links
+            .iter()
+            .filter(|l| l.2 == Target::Node(NODE_SELECTIVE))
+            .collect();
+        assert!(into_selective.iter().any(|l| l.0 == at(NODE_RETREAT)));
+        assert!(!into_selective.iter().any(|l| l.0 == at(NODE_PERSUASION)));
+        // Retreat's line to selective influence, segment by segment.
+        let mut lines = Vec::new();
+        let mut from = at(NODE_RETREAT);
+        while from != at(NODE_SELECTIVE) {
+            let next = into_selective.iter().find(|l| l.0 == from).unwrap();
+            lines.push((next.0, next.1));
+            from = next.1;
+        }
+        for (a, b) in [
+            (at(NODE_RETREAT), at(NODE_PERSUASION)),
+            (at(NODE_PERSUASION), at(NODE_PERSUASION_POWER)),
+            (at(NODE_PERSUASION), at(NODE_PERSUASION_DURATION)),
+        ] {
+            assert!(links.iter().any(|l| l.0 == a && l.1 == b), "{a:?} {b:?}");
+            lines.push((a, b));
+        }
+        for (a, b) in lines {
+            for &(c, d, into) in &links {
+                if a != c && a != d && b != c && b != d {
+                    let crosses = cross(a, b, c) * cross(a, b, d) < 0.0
+                        && cross(c, d, a) * cross(c, d, b) < 0.0;
+                    assert!(!crosses, "crosses the link into {into:?}");
+                }
+            }
+            for place in places.iter().filter(|p| p.at != a && p.at != b) {
+                let Target::Node(code) = place.target else {
+                    continue;
+                };
+                // Retreat and selective influence are the ends of the whole line.
+                if (code == NODE_RETREAT || code == NODE_SELECTIVE)
+                    && (a == at(code) || b == at(code))
+                {
+                    continue;
+                }
+                // The frame, and under it the rank marks: of a fixed size in pixels, so at the
+                // smallest zoom they take the most map (4 wide, every 6, 2 to 6 below the frame).
+                let marks = node_def(code, &CATALOG).unwrap().ranks.len() as f32;
+                let half = NODE_U / 2.0;
+                let boxes = [
+                    [half, -half, half],
+                    [
+                        (marks * 6.0 - 2.0) / 2.0 / ZOOM_MIN,
+                        half + 2.0 / ZOOM_MIN,
+                        half + 6.0 / ZOOM_MIN,
+                    ],
+                ];
+                for i in 0..=100 {
+                    let t = i as f32 / 100.0;
+                    let x = a[0] + (b[0] - a[0]) * t - place.at[0];
+                    let y = a[1] + (b[1] - a[1]) * t - place.at[1];
+                    for [wide, top, bottom] in boxes {
+                        let dx = (x.abs() - wide).max(0.0);
+                        let dy = (top - y).max(y - bottom).max(0.0);
+                        // A dot is a pixel to each side (2 units): 2 more stay free.
+                        assert!(
+                            dx.hypot(dy) >= 4.0,
+                            "{a:?}-{b:?} runs {} from {:?}",
+                            dx.hypot(dy),
+                            place.target
+                        );
+                    }
                 }
             }
         }

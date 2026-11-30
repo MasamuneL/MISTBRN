@@ -16,12 +16,32 @@ fn the_zinc_brass_catalog_holds() {
         NODE_RETREAT,
         NODE_RETREAT_DISTANCE,
         NODE_RETREAT_SPEED,
+        NODE_PERSUASION,
+        NODE_PERSUASION_POWER,
+        NODE_PERSUASION_DURATION,
         NODE_SELECTIVE,
     ] {
         let def = node_def(code, &CATALOG).unwrap();
         assert!(code >= 64, "{code} is bought with op 9");
         assert_eq!(def.pool, Pool::Pair(Pair::ZincBrass), "{code}");
     }
+    let persuasion = node_def(NODE_PERSUASION, &CATALOG).unwrap();
+    assert_eq!(
+        (
+            NODE_PERSUASION,
+            NODE_PERSUASION_POWER,
+            NODE_PERSUASION_DURATION
+        ),
+        (77, 78, 79)
+    );
+    assert_eq!(persuasion.ranks.len(), 1);
+    assert_eq!(
+        persuasion.requires,
+        &[Requirement::Node {
+            code: NODE_RETREAT,
+            rank: 1
+        }]
+    );
     let bridge = node_def(NODE_OUTER_REACH, &CATALOG).unwrap();
     assert_eq!(bridge.pool, Pool::Knowledge);
     assert_eq!(

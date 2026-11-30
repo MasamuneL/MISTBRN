@@ -115,6 +115,7 @@ fn shown_value(effect: NodeEffect, value: u16) -> String {
         NodeEffect::HearingMemoryTicks
         | NodeEffect::ZincAfterTicks
         | NodeEffect::BrassAfterTicks
+        | NodeEffect::PersuasionTicks
         | NodeEffect::CourageTicks => tenths(u32::from(value) / 2),
         // The flare multiplier left: 300 → «2.7».
         NodeEffect::FlareCostMilli => {

@@ -276,6 +276,41 @@ pub const SOOTHE_PRACTICE: u64 = 100;
 /// The emotion research's third evidence: provoked and soothed within this many ticks.
 pub const EMOTION_PAIR_TICKS: u64 = 600;
 
+/// Persuasion: brass's own discount in percent, what the flare adds and the most it reaches.
+pub const DISCOUNT_INNATE: u32 = 10;
+pub const DISCOUNT_FLARE: u32 = 10;
+pub const DISCOUNT_MAX: u32 = 80;
+
+/// Who brass persuades to sell cheaper.
+pub fn is_persuadable(kind: &str) -> bool {
+    matches!(kind, "minecraft:villager" | "minecraft:wandering_trader")
+}
+
+/// The special price that takes `percent` off what an offer would cost with its `own` special
+/// price: never under 1, rounded up (never more than `percent` off). The price itself is the
+/// game's: base + demand + special, within 1 and the payment's stack (`max`).
+pub fn persuaded_special(
+    base: u32,
+    demand: i32,
+    multiplier: f32,
+    own: i32,
+    max: u32,
+    percent: u32,
+) -> i32 {
+    let base = i32::try_from(base).unwrap_or(i32::MAX);
+    let max = i32::try_from(max).unwrap_or(i32::MAX).max(1);
+    let rise = ((base.wrapping_mul(demand) as f32 * multiplier).floor() as i32).max(0);
+    let raw = base.saturating_add(rise);
+    let price = raw.saturating_add(own).clamp(1, max);
+    let left = i64::from(price) * i64::from(100 - percent.min(100));
+    let target = i32::try_from((left + 99) / 100).unwrap_or(price).max(1);
+    if target == price {
+        own
+    } else {
+        target.saturating_sub(raw)
+    }
+}
+
 /// Hostiles whose target the pin cannot write (brain-backed in 26.3) or that ignore it (the
 /// dragon flies by its phase): zinc and brass leave them alone.
 const NOT_STEERABLE: [&str; 7] = [
@@ -334,6 +369,8 @@ pub struct ZincBrass {
     retreat: bool,
     retreat_blocks: u16,
     retreat_percent: u16,
+    discount: u16,
+    persuasion_ticks: u16,
     selective: bool,
 }
 
@@ -353,6 +390,8 @@ impl ZincBrass {
             retreat: owned(crate::NODE_RETREAT),
             retreat_blocks: effect(NodeEffect::RetreatBlocks),
             retreat_percent: effect(NodeEffect::RetreatPercent),
+            discount: effect(NodeEffect::PersuasionPercent),
+            persuasion_ticks: effect(NodeEffect::PersuasionTicks),
             selective: owned(crate::NODE_SELECTIVE),
         }
     }
@@ -400,6 +439,17 @@ impl ZincBrass {
                 RETREAT_SPEED * (100.0 + f64::from(self.retreat_percent)) / 100.0,
             )
         })
+    }
+
+    /// Brass's discount, in percent.
+    pub fn discount(&self, flared: bool) -> u32 {
+        let flare = if flared { DISCOUNT_FLARE } else { 0 };
+        (u32::from(self.discount).max(DISCOUNT_INNATE) + flare).min(DISCOUNT_MAX)
+    }
+
+    /// Ticks persuasion lasts once brass is put out.
+    pub fn persuasion_after(&self) -> u64 {
+        self.after(false) + u64::from(self.persuasion_ticks)
     }
 
     pub fn selective(&self) -> bool {
@@ -604,6 +654,82 @@ mod tests {
         }
         assert!(is_neutral("minecraft:zombified_piglin") && !is_neutral("minecraft:zombie"));
         assert!(is_boss("minecraft:wither") && is_compatible("minecraft:elder_guardian"));
+    }
+
+    // Catches a discount past its cap, ignoring the nodes or the flare, or lasting the wrong time.
+    #[test]
+    fn persuasion_follows_the_nodes_and_the_flare() {
+        let rules = |nodes: &[(u16, u8)]| {
+            let progress = Progress {
+                nodes: nodes.iter().copied().collect(),
+                ..Progress::default()
+            };
+            ZincBrass::new(&progress, &CATALOG)
+        };
+        let none = rules(&[]);
+        assert_eq!((none.discount(false), none.discount(true)), (10, 20));
+        assert_eq!(none.persuasion_after(), 100);
+        let owned = rules(&[(NODE_PERSUASION, 1)]);
+        assert_eq!((owned.discount(false), owned.discount(true)), (30, 40));
+        let power = |rank| rules(&[(NODE_PERSUASION, 1), (NODE_PERSUASION_POWER, rank)]);
+        assert_eq!(power(1).discount(false), 50);
+        assert_eq!(
+            (power(2).discount(false), power(2).discount(true)),
+            (70, 80)
+        );
+        let lasting = rules(&[
+            (NODE_BRASS_DURATION, 1),
+            (NODE_PERSUASION, 1),
+            (NODE_PERSUASION_DURATION, 2),
+        ]);
+        assert_eq!(lasting.persuasion_after(), 280);
+        // The soothing itself does not last longer.
+        assert_eq!(lasting.after(false), 160);
+        assert!(is_persuadable("minecraft:villager"));
+        assert!(is_persuadable("minecraft:wandering_trader"));
+        for kind in [
+            "minecraft:player",
+            "minecraft:zombie_villager",
+            "mod:villager",
+        ] {
+            assert!(!is_persuadable(kind), "{kind}");
+        }
+    }
+
+    // Catches a price under 1, one cut by more than the discount, and reputation or demand lost.
+    // The figures without brass are the ones ps0 measured in the game (2026-11-29).
+    #[test]
+    fn persuaded_prices() {
+        let price = |base: i32, demand: i32, own: i32, percent| {
+            let special = persuaded_special(base as u32, demand, 0.05, own, 64, percent);
+            let rise = ((base * demand) as f32 * 0.05).floor().max(0.0) as i32;
+            (base + rise + special).clamp(1, 64)
+        };
+        assert_eq!(persuaded_special(20, 0, 0.05, 0, 64, 50), -10);
+        assert_eq!(price(20, 0, 0, 10), 18);
+        assert_eq!(price(20, 0, 0, 80), 4);
+        // Reputation (15) and demand (30) are discounted, not replaced.
+        assert_eq!(price(20, 0, -5, 50), 8);
+        assert_eq!(price(20, 10, 0, 50), 15);
+        // Rounded up: 10 % takes nothing off 9, and 1 stays 1.
+        assert_eq!(price(9, 0, 0, 10), 9);
+        assert_eq!(price(1, 0, 0, 80), 1);
+        assert_eq!(price(9, 0, 0, 80), 2);
+        // A price past the stack costs the stack: the discount is off what is really charged.
+        assert_eq!(price(60, 10, 0, 50), 32);
+        // A reputation that already reaches 1, and no discount, leave the game's value alone.
+        assert_eq!(persuaded_special(5, 0, 0.05, -20, 64, 50), -20);
+        assert_eq!(persuaded_special(20, 0, 0.05, -5, 64, 0), -5);
+        for base in 1..=64 {
+            for percent in [10, 20, 30, 40, 50, 60, 70, 80] {
+                let cost = price(base, 0, 0, percent);
+                assert!(cost >= 1 && cost <= base, "{base} {percent}");
+                assert!(
+                    cost * 100 >= base * (100 - percent as i32),
+                    "{base} {percent}"
+                );
+            }
+        }
     }
 
     // Catches an effect that never ends, a boss held past its cut or immunity starting early.
